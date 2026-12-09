@@ -1,0 +1,52 @@
+# cloudploy
+
+Deploy a local folder to [CloudPloy](https://cloudploy.com) with no Git: `cloudploy up` packs the
+folder, uploads it and deploys it, and streams the deploy log. Made for coding agents as much as
+for people: when stdout is not a terminal every command prints JSON.
+
+```bash
+npm i -g cloudploy
+cloudploy login          # paste an API token from Settings > API tokens (tick "Allow changes")
+cd my-app
+cloudploy up             # first run creates an app on CloudPloy Cloud and links the folder
+```
+
+Node.js 20 or newer.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `cloudploy login` | Stores an API token in `~/.config/cloudploy/config.json` (mode 0600) after checking it. Reads the token from stdin when piped: `printf %s "$TOKEN" \| cloudploy login`. |
+| `cloudploy logout` | Forgets the stored token. |
+| `cloudploy whoami` | The token's user and team. |
+| `cloudploy link [app]` | Links the folder to an app (uuid or name) in `.cloudploy.json`; on a terminal it lists the team's apps. |
+| `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [--detach] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
+| `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
+| `cloudploy status` | State, address and latest deploy. |
+| `cloudploy open [--console]` | Opens the app (or its console page). |
+| `cloudploy env list` | Variable names and flags; values are never shown. |
+| `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
+| `cloudploy env unset KEY...` | Removes variables. |
+
+Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
+`CLOUDPLOY_TOKEN` overrides the stored token.
+
+## JSON output
+
+With `--json`, or whenever stdout is not a terminal:
+
+- each command prints one result object: `{"ok": true, ...}`;
+- log lines come first, one per line: `{"type": "log", "line": "...", ...}`;
+- an error is `{"ok": false, "error": {"code": "spend_cap_reached", "message": "...", "status": 409}}`
+  with a non-zero exit (1, or 2 for a usage error). `code` is brain's own error code.
+
+Progress notes and warnings go to stderr.
+
+## What gets uploaded
+
+The folder as a gzip tar, built the way CloudPloy checks it: relative paths only, files, folders
+and symbolic links. Links are stored as links (never followed); a link that points outside the
+folder is left out with a warning. Everything `.gitignore` leaves out stays out, and
+`.cloudployignore` (same syntax) can add rules or bring files back with `!`. `node_modules` is
+uploaded unless an ignore file leaves it out. `cloudploy up --dry-run` lists what would go.

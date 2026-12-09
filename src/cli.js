@@ -1,0 +1,610 @@
+// `cloudploy`: deploy a local folder to CloudPloy with no Git, and manage the app it made.
+
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
+
+import { Api, putFile } from './api.js';
+import {
+  apiBase,
+  configPath,
+  findLink,
+  readConfig,
+  readLink,
+  removeConfig,
+  token as storedToken,
+  webBase,
+  writeConfig,
+  writeLink,
+} from './config.js';
+import { CliError, UsageError, EXPLAIN } from './errors.js';
+import { Output } from './output.js';
+import { collect, mb, pack } from './pack.js';
+
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+const HELP = `cloudploy ${VERSION}: deploy a local folder to CloudPloy, no Git needed.
+
+Usage: cloudploy <command> [options]
+
+Commands:
+  login                    Store an API token (made under Settings > API tokens in the console).
+                           Reads the token from stdin when stdin is not a terminal.
+  logout                   Forget the stored token.
+  whoami                   Show the token's user and team.
+  link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
+  up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
+                           on first use. Streams the deploy log; exits 1 if the deploy fails.
+      --cloud              New app on CloudPloy Cloud (the default).
+      --server <id>        New app on one of the team's servers.
+      --name <name>        New app's name (default: the folder's name).
+      --detach             Return once the deploy is queued; do not stream the log.
+      --dry-run            List what would be uploaded; upload nothing.
+  logs                     The app's runtime log (latest lines).
+      --build              The latest deploy's build log instead (--deployment <uuid> for another).
+      -f, --follow         Keep printing new lines.
+      -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
+  status                   The app's state, address and latest deploy.
+  open                     Open the app's address in the browser (--console: its console page).
+                           In JSON mode the URL is printed, not opened.
+  env list                 Variable names (values are never shown).
+  env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
+                           reference a variable of another app or database in the same
+                           environment as \${{name.VAR}}, resolved at each deploy; single-quote
+                           them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
+                           Run \`cloudploy up\` to deploy with them.
+  env unset KEY...         Remove variables.
+
+Global options:
+  --json                   JSON output (the default when stdout is not a terminal): one object
+                           per result, log lines as NDJSON ({"type":"log",...}).
+  --api <url>              API base URL (or CLOUDPLOY_API; default https://brain.cloudploy.com).
+  --app <uuid>             Use this app instead of the folder's .cloudploy.json.
+  -h, --help               This help.   -v, --version   The version.
+
+Environment: CLOUDPLOY_TOKEN overrides the stored token. Files: ~/.config/cloudploy/config.json
+(the token, mode 0600) and .cloudploy.json in a linked folder (app uuid and team, safe to commit).
+Uploads honour .gitignore (nested ones too) and .cloudployignore, and always leave out .git.`;
+
+const GLOBAL = {
+  json: { type: 'boolean' },
+  api: { type: 'string' },
+  app: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+};
+
+const COMMANDS = {
+  login: {},
+  logout: {},
+  whoami: {},
+  link: {},
+  up: {
+    cloud: { type: 'boolean' },
+    server: { type: 'string' },
+    name: { type: 'string' },
+    detach: { type: 'boolean', short: 'd' },
+    'dry-run': { type: 'boolean' },
+  },
+  logs: {
+    build: { type: 'boolean' },
+    deployment: { type: 'string' },
+    follow: { type: 'boolean', short: 'f' },
+    lines: { type: 'string', short: 'n' },
+  },
+  status: {},
+  open: { console: { type: 'boolean' } },
+  env: { secret: { type: 'boolean' } },
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Runs one command. Returns the exit code.
+ * @param {string[]} argv
+ * @param {{env?: NodeJS.ProcessEnv, cwd?: string, stdout?: any, stderr?: any, stdin?: any,
+ *   pollMs?: number}} [io]
+ */
+export async function main(argv, io = {}) {
+  const env = io.env ?? process.env;
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const stdin = io.stdin ?? process.stdin;
+  const cwd = io.cwd ?? process.cwd();
+  const pollMs = io.pollMs ?? (Number(env.CLOUDPLOY_POLL_MS) || 2000);
+
+  // The command is the first positional once every option (and its value) is set aside.
+  const all = Object.assign({}, GLOBAL, ...Object.values(COMMANDS));
+  let cmd;
+  try {
+    cmd = parseArgs({ args: argv, options: all, allowPositionals: true, strict: false }).positionals[0];
+  } catch {
+    cmd = undefined;
+  }
+  const wantsJson = argv.includes('--json') || !stdout.isTTY;
+  const out = new Output({ json: wantsJson, stdout, stderr });
+
+  try {
+    if (!cmd || !(cmd in COMMANDS)) {
+      if (argv.includes('-v') || argv.includes('--version')) {
+        out.result({ version: VERSION }, VERSION);
+        return 0;
+      }
+      if (!cmd || argv.includes('-h') || argv.includes('--help') || cmd === 'help') {
+        stdout.write(`${HELP}\n`);
+        return cmd && cmd !== 'help' ? 2 : 0;
+      }
+      throw new UsageError(`Unknown command "${cmd}". Run \`cloudploy --help\`.`);
+    }
+    let parsed;
+    try {
+      parsed = parseArgs({
+        args: argv,
+        options: { ...GLOBAL, ...COMMANDS[cmd] },
+        allowPositionals: true,
+        strict: true,
+      });
+    } catch (e) {
+      throw new UsageError(`${e.message}. Run \`cloudploy --help\`.`);
+    }
+    const opts = parsed.values;
+    if (opts.help) {
+      stdout.write(`${HELP}\n`);
+      return 0;
+    }
+    const tok = await storedToken(env);
+    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token });
+    const ctx = { api, out, opts, args: parsed.positionals.slice(1), env, cwd, stdin, stderr, pollMs, tokenSource: tok.source };
+    const run = {
+      login,
+      logout,
+      whoami,
+      link,
+      up,
+      logs,
+      status,
+      open,
+      env: envCmd,
+    }[cmd];
+    return (await run(ctx)) ?? 0;
+  } catch (e) {
+    if (e instanceof CliError) {
+      out.error(e);
+      return e.exitCode;
+    }
+    out.error(new CliError('internal', e?.message ?? String(e)));
+    return 1;
+  }
+}
+
+// ---------- helpers
+
+async function readAll(stream) {
+  const chunks = [];
+  for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** Asks on stderr; `hidden` echoes nothing (for the token). */
+function ask(question, { stdin, stderr, hidden = false }) {
+  return new Promise((done) => {
+    const rl = createInterface({ input: stdin, output: stderr, terminal: true });
+    if (hidden) {
+      rl._writeToOutput = (s) => {
+        if (s.startsWith(question) || s === '\r\n' || s === '\n') stderr.write(s.startsWith(question) ? question : s);
+      };
+    }
+    rl.question(question, (answer) => {
+      rl.close();
+      if (hidden) stderr.write('\n');
+      done(answer.trim());
+    });
+  });
+}
+
+/** The app to act on: --app, else the nearest .cloudploy.json. */
+async function linkedApp(ctx) {
+  if (ctx.opts.app) return { app: ctx.opts.app };
+  const link = await findLink(ctx.cwd);
+  if (!link) throw new CliError('not_linked', EXPLAIN.not_linked);
+  return link;
+}
+
+function appUrl(view) {
+  return view.primary_url ?? view.default_url ?? view.url ?? null;
+}
+
+function consoleUrl(env, team, uuid) {
+  return team ? `${webBase(env)}/t/${team}/apps/${uuid}` : null;
+}
+
+function brief(app) {
+  return { uuid: app.uuid, name: app.name, status: app.status, url: appUrl(app) };
+}
+
+// ---------- login, logout, whoami
+
+async function login(ctx) {
+  const { out, stdin, stderr, api } = ctx;
+  let token;
+  if (stdin.isTTY) {
+    stderr.write(`Make an API token in the CloudPloy console under Settings > API tokens\n(${webBase(ctx.env)}; tick "Allow changes" so it can deploy), then paste it here.\n`);
+    token = await ask('Token: ', { stdin, stderr, hidden: true });
+  } else {
+    token = (await readAll(stdin)).trim();
+  }
+  if (!token) throw new UsageError('No token given. Paste one, or pipe it: `printf %s "$TOKEN" | cloudploy login`.');
+  if (!/^cpo?_\S+$/.test(token)) {
+    throw new CliError('invalid_token', 'That is not a CloudPloy API token (they start with cp_). Make one under Settings > API tokens.');
+  }
+  api.token = token;
+  const account = await api.account();
+  const config = await readConfig(ctx.env);
+  config.token = token;
+  if (ctx.opts.api) config.api = api.base;
+  const path = await writeConfig(config, ctx.env);
+  if (ctx.env.CLOUDPLOY_TOKEN) out.warn('CLOUDPLOY_TOKEN is set and takes precedence over the stored token.');
+  out.result(
+    { user: account.user, team: account.team, config: path },
+    `Logged in as ${account.user.email} on team ${account.team.name} (${account.team.slug}). Token stored in ${path}.`,
+  );
+}
+
+async function logout(ctx) {
+  const config = await readConfig(ctx.env);
+  const had = Boolean(config.token);
+  delete config.token;
+  if (Object.keys(config).length) await writeConfig(config, ctx.env);
+  else await removeConfig(ctx.env);
+  if (ctx.env.CLOUDPLOY_TOKEN) ctx.out.warn('CLOUDPLOY_TOKEN is still set in the environment.');
+  ctx.out.result({ logged_out: had }, had ? `Logged out (${configPath(ctx.env)}).` : 'No stored token.');
+}
+
+async function whoami(ctx) {
+  const a = await ctx.api.account();
+  ctx.out.result(
+    { user: a.user, team: a.team, token_source: ctx.tokenSource, api: ctx.api.base },
+    `${a.user.email} on team ${a.team.name} (${a.team.slug}), token from ${ctx.tokenSource === 'env' ? 'CLOUDPLOY_TOKEN' : 'the config file'}.`,
+  );
+}
+
+// ---------- link
+
+async function link(ctx) {
+  const { api, out, args, cwd, stdin, stderr } = ctx;
+  const want = args[0] ?? ctx.opts.app;
+  const [account, apps] = await Promise.all([api.account(), api.apps()]);
+  let app;
+  if (want) {
+    const w = want.toLowerCase();
+    const byId = apps.find((a) => a.uuid.toLowerCase() === w);
+    const byName = apps.filter((a) => a.name.toLowerCase() === w);
+    if (byId) app = byId;
+    else if (byName.length === 1) app = byName[0];
+    else if (byName.length > 1) {
+      throw new CliError('ambiguous_app', `${byName.length} apps are named "${want}". Pass the uuid: ${byName.map((a) => a.uuid).join(', ')}.`);
+    } else {
+      throw new CliError('not_found', `No app "${want}" on team ${account.team.slug}. \`cloudploy link\` on a terminal lists them.`);
+    }
+  } else if (out.json || !stdin.isTTY) {
+    throw new UsageError(
+      `Pass the app: \`cloudploy link <uuid or name>\`. Apps on team ${account.team.slug}: ${apps.map((a) => `${a.name} (${a.uuid})`).join(', ') || 'none'}.`,
+    );
+  } else {
+    if (!apps.length) throw new CliError('no_apps', 'The team has no apps yet. Run `cloudploy up` to create one from this folder.');
+    apps.forEach((a, i) => stderr.write(`${String(i + 1).padStart(3)}. ${a.name}  ${a.status}  ${a.uuid}\n`));
+    const n = Number(await ask(`App (1-${apps.length}): `, { stdin, stderr }));
+    if (!Number.isInteger(n) || n < 1 || n > apps.length) throw new UsageError('No app picked.');
+    app = apps[n - 1];
+  }
+  const path = await writeLink(cwd, { app: app.uuid, name: app.name, team: account.team.slug });
+  out.result({ app: { uuid: app.uuid, name: app.name }, team: account.team.slug, file: path }, `Linked ${cwd} to ${app.name} (${app.uuid}).`);
+}
+
+// ---------- up
+
+async function up(ctx) {
+  const { api, out, opts, args, env } = ctx;
+  if (args.length > 1) throw new UsageError('`cloudploy up` takes one folder.');
+  const dir = resolve(ctx.cwd, args[0] ?? '.');
+  const st = await stat(dir).catch(() => null);
+  if (!st?.isDirectory()) throw new UsageError(`${dir} is not a folder.`);
+  if (opts.cloud && opts.server) throw new CliError('invalid_target', EXPLAIN.invalid_target, { exitCode: 2 });
+  if (opts.server !== undefined && !/^\d+$/.test(opts.server)) throw new UsageError('--server takes a server id (a number).');
+
+  if (opts['dry-run']) {
+    const { entries, skipped, bytes } = await collect(dir);
+    for (const s of skipped) out.warn(`left out ${s.path}: ${s.reason}`);
+    const paths = entries.map((e) => (e.type === 'dir' ? `${e.path}/` : e.path));
+    out.result(
+      { dir, entries: entries.length, bytes, paths, skipped },
+      [...paths, `${entries.length} entries, ${mb(bytes)} unpacked.`],
+    );
+    return 0;
+  }
+
+  const account = await api.account();
+  const team = account.team.slug;
+  let link = opts.app ? { app: opts.app } : await readLink(dir);
+  if (link?.team && link.team !== team) {
+    throw new CliError(
+      'team_mismatch',
+      `This folder is linked to an app on team ${link.team}, but the token is for team ${team}. Use a token of team ${link.team}, or run \`cloudploy link\`.`,
+    );
+  }
+
+  let app;
+  let created = false;
+  if (link) {
+    if (opts.cloud || opts.server || opts.name) out.warn('--cloud, --server and --name only apply to a new app; this folder is already linked.');
+    try {
+      app = await api.app(link.app);
+    } catch (e) {
+      if (e.code === 'not_found') {
+        e.message = `The linked app ${link.app} is not on team ${team} (deleted, or another team). Remove .cloudploy.json to create a new app, or run \`cloudploy link\`.`;
+      }
+      throw e;
+    }
+  } else {
+    const name = (opts.name ?? basename(dir)).trim();
+    const input = opts.server ? { target: 'server', server_id: Number(opts.server), name } : { target: 'cloud', name };
+    out.info(`Creating app ${name} on ${opts.server ? `server ${opts.server}` : 'CloudPloy Cloud'}...`);
+    const res = await api.createApp(input);
+    app = res.app;
+    created = true;
+    await writeLink(dir, { app: app.uuid, name: app.name, team });
+    out.info(`Created ${app.name} (${app.uuid}); linked in .cloudploy.json.`);
+    try {
+      app = await api.app(app.uuid);
+    } catch {
+      // the create answer is enough
+    }
+  }
+
+  out.info(`Packing ${dir}...`);
+  const packed = await pack(dir, { maxBytes: Number(env.CLOUDPLOY_MAX_UPLOAD_BYTES) || undefined });
+  const onInt = () => {
+    packed.cleanup().finally(() => {
+      ctx.stderr.write('\nStopped. A deploy that was queued keeps running; `cloudploy logs --build --follow` follows it.\n');
+      process.exit(130);
+    });
+  };
+  process.once('SIGINT', onInt);
+  try {
+    for (const s of packed.skipped.slice(0, 20)) out.warn(`left out ${s.path}: ${s.reason}`);
+    if (packed.skipped.length > 20) out.warn(`and ${packed.skipped.length - 20} more left out.`);
+    if (packed.paths.some((p) => p === '.env' || p.endsWith('/.env'))) {
+      out.warn('.env is uploaded with the folder. Add it to .cloudployignore to keep it out, and use `cloudploy env set` for secrets.');
+    }
+    out.info(`Packed ${packed.files} files (${mb(packed.bytes)}) into ${mb(packed.size)}.`);
+
+    const upload = await api.createUpload(app.uuid, packed.size);
+    out.info(`Uploading ${mb(packed.size)}...`);
+    await putFile(upload.put_url, packed.file, packed.size);
+    const deployment = await api.deploy(app.uuid, upload.upload_id);
+    const cUrl = consoleUrl(env, team, app.uuid);
+    out.info(`Deploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
+
+    const base = {
+      app: brief(app),
+      created,
+      upload: { id: upload.upload_id, size: packed.size, files: packed.files },
+      console_url: cUrl,
+    };
+    if (opts.detach) {
+      out.result(
+        { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
+        `Deploy queued. Follow it with \`cloudploy logs --build --follow\`.`,
+      );
+      return 0;
+    }
+    const final = await followDeploy(ctx, app.uuid, deployment.uuid);
+    const view = await api.app(app.uuid).catch(() => app);
+    const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
+    if (final.status !== 'success') {
+      throw new CliError('deploy_failed', `The deploy ${final.status === 'cancelled' ? 'was cancelled' : 'failed'}. The log above says why; \`cloudploy logs --build\` shows it again.`, {
+        details: result,
+      });
+    }
+    const url = appUrl(view);
+    out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
+    return 0;
+  } finally {
+    process.removeListener('SIGINT', onInt);
+    await packed.cleanup();
+  }
+}
+
+/** Prints a deploy's log until it ends; returns the deployment. */
+async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
+  const { api, out, pollMs } = ctx;
+  let after = 0;
+  let step = null;
+  let failures = 0;
+  for (;;) {
+    let page;
+    try {
+      page = await api.deployLogs(appUuid, depUuid, after);
+      failures = 0;
+    } catch (e) {
+      if (e.code === 'rate_limited') {
+        await sleep((e.retryAfter ?? 5) * 1000);
+        continue;
+      }
+      if ((e.code === 'network_error' || (e.status ?? 0) >= 500) && ++failures <= 5) {
+        await sleep(pollMs * failures);
+        continue;
+      }
+      throw e;
+    }
+    for (const l of page.lines ?? []) {
+      if (!out.json && l.step !== step) {
+        step = l.step;
+        out.stdout.write(`--- ${step}\n`);
+      }
+      out.log({ deployment: depUuid, seq: l.seq, step: l.step, stream: l.stream, at: l.at, line: l.line }, l.line);
+      after = l.seq;
+    }
+    if (page.next_after) continue;
+    if (page.finished || !follow) break;
+    await sleep(pollMs);
+  }
+  return api.deployment(depUuid);
+}
+
+// ---------- logs
+
+async function logs(ctx) {
+  const { api, out, opts, pollMs } = ctx;
+  const { app } = await linkedApp(ctx);
+  if (opts.build || opts.deployment) {
+    const dep = opts.deployment ? { uuid: opts.deployment } : await api.latestDeployment(app);
+    if (!dep) throw new CliError('not_deployed', EXPLAIN.not_deployed);
+    const final = await followDeploy(ctx, app, dep.uuid, { follow: Boolean(opts.follow) });
+    out.result({ deployment: { uuid: final.uuid, status: final.status } }, `Deployment ${final.uuid}: ${final.status}.`);
+    return 0;
+  }
+  let lines = 100;
+  if (opts.lines !== undefined) {
+    lines = Number(opts.lines);
+    if (!Number.isInteger(lines) || lines < 1 || lines > 500) throw new UsageError('--lines is 1 to 500.');
+  }
+  let since;
+  let seenAt = new Set();
+  let first = true;
+  let running = false;
+  for (;;) {
+    let page;
+    try {
+      page = await api.runtimeLogs(app, first ? { lines } : { lines: 500, since });
+    } catch (e) {
+      if (opts.follow && e.code === 'rate_limited') {
+        await sleep((e.retryAfter ?? 5) * 1000);
+        continue;
+      }
+      throw e;
+    }
+    running = page.running;
+    if (first && !running) out.warn('No copy of the app is running now.');
+    for (const l of page.lines ?? []) {
+      // `since` is inclusive of its second at most: drop lines already printed.
+      const key = `${l.at}\n${l.line}`;
+      if (l.at === since && seenAt.has(key)) continue;
+      if (l.at !== since) {
+        since = l.at;
+        seenAt = new Set();
+      }
+      seenAt.add(key);
+      out.log({ at: l.at, line: l.line }, l.line);
+    }
+    first = false;
+    if (!opts.follow) break;
+    await sleep(Math.max(pollMs, 2500));
+  }
+  out.result({ app, running }, undefined);
+  return 0;
+}
+
+// ---------- status, open
+
+async function status(ctx) {
+  const { api, out } = ctx;
+  const link = await linkedApp(ctx);
+  const [view, latest] = await Promise.all([api.app(link.app), api.latestDeployment(link.app)]);
+  const url = appUrl(view);
+  const where = view.server_id === null || view.server_id === undefined ? 'CloudPloy Cloud' : `server ${view.server_id}`;
+  const replicas = view.scale?.replicas;
+  out.result(
+    {
+      app: {
+        uuid: view.uuid,
+        name: view.name,
+        type: view.type,
+        status: view.status,
+        url,
+        server_id: view.server_id ?? null,
+        replicas: replicas ?? null,
+        last_deployed_at: view.last_deployed_at ?? null,
+      },
+      latest_deployment: latest
+        ? { uuid: latest.uuid, status: latest.status, created_at: latest.created_at, finished_at: latest.finished_at, commit_message: latest.commit_message }
+        : null,
+      console_url: consoleUrl(ctx.env, link.team, view.uuid),
+    },
+    [
+      `${view.name} (${view.uuid})`,
+      `  status:   ${view.status}`,
+      `  type:     ${view.type}`,
+      `  runs on:  ${where}${replicas ? `, ${replicas} cop${replicas === 1 ? 'y' : 'ies'}` : ''}`,
+      `  url:      ${url ?? '(none yet)'}`,
+      `  deploy:   ${latest ? `${latest.status} ${latest.uuid} (${latest.created_at ?? ''})` : 'none yet'}`,
+    ],
+  );
+}
+
+function launch(url) {
+  const [cmd, argv] =
+    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
+  try {
+    const child = spawn(cmd, argv, { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function open(ctx) {
+  const { api, out, opts } = ctx;
+  const link = await linkedApp(ctx);
+  let url;
+  if (opts.console) {
+    const team = link.team ?? (await api.account()).team.slug;
+    url = consoleUrl(ctx.env, team, link.app);
+  } else {
+    url = appUrl(await api.app(link.app));
+    if (!url) throw new CliError('no_address', 'The app has no address yet. Deploy it with `cloudploy up`.');
+  }
+  if (!out.json) launch(url);
+  out.result({ url, opened: !out.json }, url);
+}
+
+// ---------- env
+
+async function envCmd(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [sub, ...rest] = args;
+  if (!['list', 'ls', 'set', 'unset', 'rm'].includes(sub)) throw new UsageError('Use `cloudploy env list`, `env set KEY=VALUE...` or `env unset KEY...`.');
+  const { app } = await linkedApp(ctx);
+  if (sub === 'list' || sub === 'ls') {
+    const keys = await api.envKeys(app);
+    const flags = (v) => [v.secret && 'secret', v.empty && 'empty', v.required && 'required'].filter(Boolean).join(', ');
+    out.result(
+      { app, variables: keys.variables, database_keys: keys.database_keys ?? [] },
+      [
+        ...(keys.variables.length ? keys.variables.map((v) => `${v.key}${flags(v) ? `  (${flags(v)})` : ''}`) : ['No variables.']),
+        ...(keys.database_keys ?? []).map((d) => `${d.key}  (from database ${d.database})`),
+      ],
+    );
+    return 0;
+  }
+  if (sub === 'set') {
+    if (!rest.length) throw new UsageError('`cloudploy env set KEY=VALUE...`');
+    const variables = rest.map((kv) => {
+      const i = kv.indexOf('=');
+      if (i <= 0) throw new UsageError(`"${kv.split('=')[0]}" is not KEY=VALUE.`);
+      return { key: kv.slice(0, i), value: kv.slice(i + 1), is_encrypted: Boolean(opts.secret) };
+    });
+    const r = await api.setEnv(app, variables);
+    out.result(r, `Saved (${[...r.created, ...r.updated].join(', ')}). Run \`cloudploy up\` to deploy with them.`);
+    return 0;
+  }
+  if (!rest.length) throw new UsageError('`cloudploy env unset KEY...`');
+  const r = await api.setEnv(app, [], rest);
+  out.result(r, r.removed.length ? `Removed ${r.removed.join(', ')}. Run \`cloudploy up\` to deploy without them.` : 'Nothing to remove.');
+  return 0;
+}

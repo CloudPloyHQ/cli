@@ -1,0 +1,59 @@
+# AGENTS.md: cloudploy CLI
+
+The `cloudploy` npm package: `cloudploy up` deploys a local folder to CloudPloy with no Git
+(Railway's `railway up` for us). Coding agents are the main users, so JSON output when stdout is
+not a terminal is part of the contract.
+
+## Layout
+
+- `bin/cloudploy.js`: the executable (checks Node >= 20, calls `src/cli.js`).
+- `src/cli.js`: argument parsing and every command.
+- `src/api.js`: brain's public API client and the presigned S3 PUT (`putFile`).
+- `src/pack.js`: folder walk, `.gitignore`/`.cloudployignore` matching, symlink check, gzip tar.
+- `src/tar.js`: the ustar/PAX writer (and a reader the tests use).
+- `src/errors.js`: brain error codes with their one-line explanations.
+- `src/config.js`: `~/.config/cloudploy/config.json` (token, 0600) and `.cloudploy.json` links.
+- `test/`: `node:test` suites; `test/mock-server.js` fakes brain and S3 for the end-to-end tests.
+
+Plain ESM JavaScript, no build step. One dependency (`ignore`). Keep it that way unless a
+dependency saves real code.
+
+## Dev commands
+
+Use the native Node (`PATH=~/.local/t3-bin:$PATH`), not `/usr/local/bin/node`.
+
+```bash
+npm ci
+npm test                         # all tests
+node --test test/e2e.test.js     # one suite
+node bin/cloudploy.js --help
+npm pack --dry-run               # what would be published
+```
+
+Against a real brain: `CLOUDPLOY_API=http://127.0.0.1:<port> CLOUDPLOY_TOKEN=cp_... node bin/cloudploy.js up`.
+
+## API contract
+
+The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET/POST /v1/apps`,
+`GET /v1/apps/{uuid}`, `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
+to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
+`host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`),
+`GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
+`GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
+`{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
+
+The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
+and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
+at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.
+When brain's API or limits change, update `test/mock-server.js` with it.
+
+## Release
+
+Not published by agents. The owner publishes to npm:
+
+1. Bump `version` in `package.json` (semver), commit, tag `vX.Y.Z`, push.
+2. `npm ci && npm test && npm pack --dry-run` and check the file list (`bin/`, `src/`, README).
+3. `npm login` (the account that owns `cloudploy`; enable 2FA), then `npm publish` (add
+   `--provenance` when publishing from CI).
+
+Never commit tokens; `.cloudploy.json` holds only the app uuid, name and team slug.
