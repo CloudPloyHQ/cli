@@ -37,7 +37,8 @@ Against a real brain: `CLOUDPLOY_API=http://127.0.0.1:<port> CLOUDPLOY_TOKEN=cp_
 The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET/POST /v1/apps`,
 `GET /v1/apps/{uuid}`, `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
 to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
-`host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`),
+`host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without
+one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.

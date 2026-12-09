@@ -14,6 +14,8 @@ export async function startMock() {
     apps: new Map(),
     uploads: new Map(),
     deployments: new Map(),
+    /** app uuid -> the upload it deployed last. */
+    lastUpload: new Map(),
     env: new Map(),
     requests: [],
     puts: [],
@@ -21,6 +23,8 @@ export async function startMock() {
     uploadError: null,
     /** The next deploy fails. */
     failNext: false,
+    /** Folder uploads not configured: an app without a repository is `uploads_unavailable`. */
+    uploadsOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
@@ -76,6 +80,7 @@ export async function startMock() {
     }
     if (req.method === 'POST' && path === '/v1/apps') {
       if (body.git_repository) return err(422, 'invalid_repository');
+      if (state.uploadsOff) return err(503, 'uploads_unavailable');
       if (!body.name) return err(422, 'name_required');
       if (body.target === 'server' && body.server_id !== 7) return err(404, 'server_not_found');
       const uuid = randomUUID();
@@ -123,8 +128,11 @@ export async function startMock() {
     if ((p = m(/^\/v1\/apps\/([^/]+)\/deploy$/)) && req.method === 'POST') {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
-      if (!body.upload_id) return err(422, 'no_repository');
-      const up = state.uploads.get(body.upload_id);
+      // No body: the app's last deployed upload, while it is kept (brain: `uploads::last_usable`).
+      const uploadId = body.upload_id ?? state.lastUpload.get(p[1]);
+      if (!uploadId) return err(422, 'upload_required');
+      const up = state.uploads.get(uploadId);
+      if (!body.upload_id && (!up || up.expired)) return err(422, 'upload_required');
       if (!up || up.app !== p[1]) return err(404, 'upload_not_found');
       if (!up.body) return err(409, 'upload_incomplete');
       // brain's worker check, in short: a gzip tar with relative paths only.
@@ -138,9 +146,11 @@ export async function startMock() {
       const uuid = randomUUID();
       const fail = state.failNext;
       state.failNext = false;
+      state.lastUpload.set(p[1], uploadId);
       const dep = {
         uuid,
         app_uuid: p[1],
+        upload_id: uploadId,
         status: 'queued',
         type: 'deploy',
         branch: null,

@@ -46,7 +46,7 @@ export const EXPLAIN = {
   invalid_request: 'CloudPloy did not accept the request. Update the CLI (`npm i -g cloudploy@latest`) and try again.',
   // Apps
   name_required: 'An app without a Git repository needs a name. Pass --name.',
-  invalid_repository: 'This CloudPloy API cannot make an app without a Git repository yet (folder uploads are not set up there).',
+  invalid_repository: 'This CloudPloy API cannot make an app without a Git repository (folder uploads are not set up there).',
   cloud_unavailable: 'This team cannot run apps on CloudPloy Cloud right now. Use --server <id> to deploy to one of your servers.',
   server_required: 'Pass --cloud, or --server <id> with one of the team\'s servers.',
   server_not_found: 'No server with that id on this team. Server ids are on the Servers page of the console.',
@@ -65,6 +65,7 @@ export const EXPLAIN = {
   // Deploys and uploads
   deploy_in_progress: 'A deploy of this app is running. Follow it with `cloudploy logs --build --follow`, then try again.',
   spend_cap_reached: 'The team is over its monthly spend limit, so CloudPloy Cloud apps and CloudPloy servers cannot be deployed, started or created. A team owner can raise the limit in the console\'s billing settings.',
+  upload_required: 'This app has no Git repository and no uploaded folder from the last 7 days to deploy again. Run `cloudploy up`.',
   no_repository: 'This app has no Git repository; it deploys only folder uploads. Run `cloudploy up`.',
   empty_secrets: 'Some variables the app needs are empty. Set them with `cloudploy env set KEY=VALUE`, then deploy again.',
   upload_not_found: 'No such upload for this app. Run `cloudploy up` again.',

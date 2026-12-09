@@ -95,8 +95,9 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(uuid)}/uploads`, { size });
   }
 
+  /** Deploys `uploadId`; without it (no body) the app's branch, or its last deployed upload. */
   deploy(uuid, uploadId) {
-    return this.request('POST', `/v1/apps/${enc(uuid)}/deploy`, { upload_id: uploadId });
+    return this.request('POST', `/v1/apps/${enc(uuid)}/deploy`, uploadId === undefined ? undefined : { upload_id: uploadId });
   }
 
   async latestDeployment(uuid) {

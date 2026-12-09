@@ -160,6 +160,51 @@ test('link, status, logs, env and open on a linked folder', async () => {
   assert.match(r.last.url, new RegExp(`/t/test-team/apps/${uuid}$`));
 });
 
+test('redeploy: the last uploaded folder again, nothing uploaded; upload_required once it is gone', async () => {
+  const dir = await project();
+  let r = await run(['redeploy'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.equal(r.last.error.code, 'not_linked');
+
+  const first = await run(['up', '--name', 'again'], { cwd: dir, env });
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const uuid = first.last.app.uuid;
+  const puts = mock.state.puts.length;
+  r = await run(['redeploy'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(mock.state.puts.length, puts, 'nothing uploaded');
+  assert.deepEqual(r.last.source, { upload_id: first.last.upload.id });
+  assert.equal(r.last.deployment.status, 'success');
+  assert.ok(r.json.some((o) => o.type === 'log' && o.line === 'Live'));
+  const post = mock.state.requests.filter((q) => q.method === 'POST' && q.path === `/v1/apps/${uuid}/deploy`).at(-1);
+  assert.equal(post.headers['content-type'], undefined, 'no body');
+
+  r = await run(['redeploy', '--detach', '--app', uuid], { cwd: await tree({ 'a.txt': 'a' }), env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.last.deployment.status, 'queued');
+  assert.equal(r.json.filter((o) => o.type === 'log').length, 0);
+  assert.equal((await run(['redeploy', 'x'], { cwd: dir, env })).code, 2);
+
+  mock.state.uploads.get(first.last.upload.id).expired = true;
+  r = await run(['redeploy'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.equal(r.last.error.code, 'upload_required');
+  assert.equal(r.last.error.status, 422);
+  assert.match(r.last.error.message, /cloudploy up/);
+});
+
+test('a new app while folder uploads are off is uploads_unavailable', async () => {
+  mock.state.uploadsOff = true;
+  try {
+    const r = await run(['up', '--name', 'off'], { cwd: await project(), env });
+    assert.equal(r.code, 1);
+    assert.equal(r.last.error.code, 'uploads_unavailable');
+    assert.equal(r.last.error.status, 503);
+  } finally {
+    mock.state.uploadsOff = false;
+  }
+});
+
 test('a folder linked to another team is refused before anything is uploaded', async () => {
   const dir = await tree({ '.cloudploy.json': '{"app":"00000000-0000-0000-0000-000000000000","team":"other"}', 'a.txt': 'a' });
   const puts = mock.state.puts.length;

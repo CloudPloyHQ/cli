@@ -43,6 +43,10 @@ Commands:
       --name <name>        New app's name (default: the folder's name).
       --detach             Return once the deploy is queued; do not stream the log.
       --dry-run            List what would be uploaded; upload nothing.
+  redeploy                 Deploy the linked app again with nothing uploaded: its Git branch, or
+                           for an app without one its last uploaded folder (kept 7 days), with
+                           the current variables. Streams the deploy log; exits 1 if it fails.
+      --detach             Return once the deploy is queued; do not stream the log.
   logs                     The app's runtime log (latest lines).
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
@@ -55,7 +59,7 @@ Commands:
                            reference a variable of another app or database in the same
                            environment as \${{name.VAR}}, resolved at each deploy; single-quote
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
-                           Run \`cloudploy up\` to deploy with them.
+                           Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
   env unset KEY...         Remove variables.
 
 Global options:
@@ -89,6 +93,7 @@ const COMMANDS = {
     detach: { type: 'boolean', short: 'd' },
     'dry-run': { type: 'boolean' },
   },
+  redeploy: { detach: { type: 'boolean', short: 'd' } },
   logs: {
     build: { type: 'boolean' },
     deployment: { type: 'string' },
@@ -164,6 +169,7 @@ export async function main(argv, io = {}) {
       whoami,
       link,
       up,
+      redeploy,
       logs,
       status,
       open,
@@ -418,6 +424,38 @@ async function up(ctx) {
   }
 }
 
+// ---------- redeploy
+
+async function redeploy(ctx) {
+  const { api, out, opts, args, env } = ctx;
+  if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
+  const link = await linkedApp(ctx);
+  const app = await api.app(link.app);
+  const deployment = await api.deploy(app.uuid);
+  const cUrl = consoleUrl(env, link.team, app.uuid);
+  out.info(`Redeploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
+  const source = deployment.upload_id ? { upload_id: deployment.upload_id } : { branch: deployment.branch ?? null };
+  const base = { app: brief(app), source, console_url: cUrl };
+  if (opts.detach) {
+    out.result(
+      { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
+      'Deploy queued. Follow it with `cloudploy logs --build --follow`.',
+    );
+    return 0;
+  }
+  const final = await followDeploy(ctx, app.uuid, deployment.uuid);
+  const view = await api.app(app.uuid).catch(() => app);
+  const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
+  if (final.status !== 'success') {
+    throw new CliError('deploy_failed', `The deploy ${final.status === 'cancelled' ? 'was cancelled' : 'failed'}. The log above says why; \`cloudploy logs --build\` shows it again.`, {
+      details: result,
+    });
+  }
+  const url = appUrl(view);
+  out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
+  return 0;
+}
+
 /** Prints a deploy's log until it ends; returns the deployment. */
 async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
   const { api, out, pollMs } = ctx;
@@ -600,11 +638,11 @@ async function envCmd(ctx) {
       return { key: kv.slice(0, i), value: kv.slice(i + 1), is_encrypted: Boolean(opts.secret) };
     });
     const r = await api.setEnv(app, variables);
-    out.result(r, `Saved (${[...r.created, ...r.updated].join(', ')}). Run \`cloudploy up\` to deploy with them.`);
+    out.result(r, `Saved (${[...r.created, ...r.updated].join(', ')}). Run \`cloudploy redeploy\` to deploy with them.`);
     return 0;
   }
   if (!rest.length) throw new UsageError('`cloudploy env unset KEY...`');
   const r = await api.setEnv(app, [], rest);
-  out.result(r, r.removed.length ? `Removed ${r.removed.join(', ')}. Run \`cloudploy up\` to deploy without them.` : 'Nothing to remove.');
+  out.result(r, r.removed.length ? `Removed ${r.removed.join(', ')}. Run \`cloudploy redeploy\` to deploy without them.` : 'Nothing to remove.');
   return 0;
 }
