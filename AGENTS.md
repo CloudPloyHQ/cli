@@ -53,7 +53,7 @@ When brain's API or limits change, update `test/mock-server.js` with it.
 Not published by agents. The owner publishes to npm:
 
 1. Bump `version` in `package.json` (semver), commit, tag `vX.Y.Z`, push.
-2. `npm ci && npm test && npm pack --dry-run` and check the file list (`bin/`, `src/`, README).
+2. `npm ci && npm test && npm pack --dry-run` and check the file list (`bin/`, `src/`, README, LICENSE).
 3. `npm login` (the account that owns `cloudploy`; enable 2FA), then `npm publish` (add
    `--provenance` when publishing from CI).
 
