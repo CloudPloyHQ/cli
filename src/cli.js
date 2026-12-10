@@ -26,7 +26,7 @@ import { collect, mb, pack } from './pack.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-const HELP = `cloudploy ${VERSION}: deploy a local folder to CloudPloy, no Git needed.
+const HELP = `cloudploy ${VERSION}: deploy a local folder or a ready image to CloudPloy, no Git needed.
 
 Usage: cloudploy <command> [options]
 
@@ -43,6 +43,9 @@ Commands:
       --name <name>        New app's name (default: the folder's name).
       --detach             Return once the deploy is queued; do not stream the log.
       --dry-run            List what would be uploaded; upload nothing.
+      --image <ref>        Run a public registry image (nginx:1.27, ghcr.io/o/app:v2) instead
+                           of uploading the folder; a linked image app switches to it.
+      --port <n>           With --image on a new app: the port it listens on (default 80).
   redeploy                 Deploy the linked app again with nothing uploaded: its Git branch, or
                            for an app without one its last uploaded folder (kept 7 days), with
                            the current variables. Streams the deploy log; exits 1 if it fails.
@@ -92,6 +95,8 @@ const COMMANDS = {
     name: { type: 'string' },
     detach: { type: 'boolean', short: 'd' },
     'dry-run': { type: 'boolean' },
+    image: { type: 'string' },
+    port: { type: 'string' },
   },
   redeploy: { detach: { type: 'boolean', short: 'd' } },
   logs: {
@@ -320,6 +325,14 @@ async function up(ctx) {
   if (!st?.isDirectory()) throw new UsageError(`${dir} is not a folder.`);
   if (opts.cloud && opts.server) throw new CliError('invalid_target', EXPLAIN.invalid_target, { exitCode: 2 });
   if (opts.server !== undefined && !/^\d+$/.test(opts.server)) throw new UsageError('--server takes a server id (a number).');
+  const image = opts.image?.trim();
+  if (opts.image !== undefined && !image) throw new UsageError('--image takes an image reference, such as nginx:1.27.');
+  if (opts.port !== undefined) {
+    if (!image) throw new UsageError('--port applies only with --image.');
+    const n = Number(opts.port);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) throw new UsageError('--port takes a number from 1 to 65535.');
+  }
+  if (image && opts['dry-run']) throw new UsageError('--dry-run lists a folder upload; --image uploads nothing.');
 
   if (opts['dry-run']) {
     const { entries, skipped, bytes } = await collect(dir);
@@ -345,7 +358,9 @@ async function up(ctx) {
   let app;
   let created = false;
   if (link) {
-    if (opts.cloud || opts.server || opts.name) out.warn('--cloud, --server and --name only apply to a new app; this folder is already linked.');
+    if (opts.cloud || opts.server || opts.name || opts.port) {
+      out.warn('--cloud, --server, --name and --port only apply to a new app; this folder is already linked.');
+    }
     try {
       app = await api.app(link.app);
     } catch (e) {
@@ -355,9 +370,15 @@ async function up(ctx) {
       throw e;
     }
   } else {
-    const name = (opts.name ?? basename(dir)).trim();
-    const input = opts.server ? { target: 'server', server_id: Number(opts.server), name } : { target: 'cloud', name };
-    out.info(`Creating app ${name} on ${opts.server ? `server ${opts.server}` : 'CloudPloy Cloud'}...`);
+    // An image app is named after its image unless --name says otherwise.
+    const name = (opts.name ?? (image ? '' : basename(dir))).trim();
+    const input = opts.server ? { target: 'server', server_id: Number(opts.server) } : { target: 'cloud' };
+    if (name) input.name = name;
+    if (image) {
+      input.image = image;
+      if (opts.port !== undefined) input.port = Number(opts.port);
+    }
+    out.info(`Creating app ${name || image} on ${opts.server ? `server ${opts.server}` : 'CloudPloy Cloud'}...`);
     const res = await api.createApp(input);
     app = res.app;
     created = true;
@@ -368,6 +389,13 @@ async function up(ctx) {
     } catch {
       // the create answer is enough
     }
+  }
+
+  if (image) {
+    const deployment = await api.deploy(app.uuid, undefined, image);
+    const cUrl = consoleUrl(env, team, app.uuid);
+    out.info(`Deploying ${app.name} from ${image} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
+    return finishDeploy(ctx, app, deployment, { app: brief(app), created, image, console_url: cUrl });
   }
 
   out.info(`Packing ${dir}...`);
@@ -400,28 +428,34 @@ async function up(ctx) {
       upload: { id: upload.upload_id, size: packed.size, files: packed.files },
       console_url: cUrl,
     };
-    if (opts.detach) {
-      out.result(
-        { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
-        `Deploy queued. Follow it with \`cloudploy logs --build --follow\`.`,
-      );
-      return 0;
-    }
-    const final = await followDeploy(ctx, app.uuid, deployment.uuid);
-    const view = await api.app(app.uuid).catch(() => app);
-    const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
-    if (final.status !== 'success') {
-      throw new CliError('deploy_failed', `The deploy ${final.status === 'cancelled' ? 'was cancelled' : 'failed'}. The log above says why; \`cloudploy logs --build\` shows it again.`, {
-        details: result,
-      });
-    }
-    const url = appUrl(view);
-    out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
-    return 0;
+    return await finishDeploy(ctx, app, deployment, base);
   } finally {
     process.removeListener('SIGINT', onInt);
     await packed.cleanup();
   }
+}
+
+/** Prints the queued result (--detach) or follows the deploy to its end. */
+async function finishDeploy(ctx, app, deployment, base) {
+  const { api, out, opts } = ctx;
+  if (opts.detach) {
+    out.result(
+      { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
+      `Deploy queued. Follow it with \`cloudploy logs --build --follow\`.`,
+    );
+    return 0;
+  }
+  const final = await followDeploy(ctx, app.uuid, deployment.uuid);
+  const view = await api.app(app.uuid).catch(() => app);
+  const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
+  if (final.status !== 'success') {
+    throw new CliError('deploy_failed', `The deploy ${final.status === 'cancelled' ? 'was cancelled' : 'failed'}. The log above says why; \`cloudploy logs --build\` shows it again.`, {
+      details: result,
+    });
+  }
+  const url = appUrl(view);
+  out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
+  return 0;
 }
 
 // ---------- redeploy

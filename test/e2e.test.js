@@ -212,3 +212,28 @@ test('a folder linked to another team is refused before anything is uploaded', a
   assert.equal(r.last.error.code, 'team_mismatch');
   assert.equal(mock.state.puts.length, puts);
 });
+
+test('up --image: makes an image app named after the image, uploads nothing; again switches the image', async () => {
+  const dir = await tree({ 'README.md': '# nothing to upload' });
+  const puts = mock.state.puts.length;
+  const r = await run(['up', '--image', 'traefik/whoami:v1.10', '--port', '8080'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.last.created, true);
+  assert.equal(r.last.image, 'traefik/whoami:v1.10');
+  assert.equal(r.last.deployment.status, 'success');
+  assert.equal(r.last.app.name, 'whoami');
+  const made = mock.state.apps.get(r.last.app.uuid);
+  assert.equal(made.image, 'traefik/whoami:v1.10');
+  assert.equal(made.port, 8080);
+  assert.equal(mock.state.puts.length, puts, 'nothing uploaded');
+
+  const again = await run(['up', '--image', 'traefik/whoami:v1.11', '--detach'], { cwd: dir, env });
+  assert.equal(again.code, 0, again.stdout + again.stderr);
+  assert.equal(again.last.created, false);
+  assert.equal(mock.state.apps.get(r.last.app.uuid).image, 'traefik/whoami:v1.11');
+
+  const bad = await run(['up', '--image', 'x', '--port', 'abc'], { cwd: dir, env });
+  assert.equal(bad.code, 2);
+  const lone = await run(['up', '--port', '80'], { cwd: dir, env });
+  assert.equal(lone.code, 2);
+});

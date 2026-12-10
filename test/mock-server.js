@@ -80,7 +80,9 @@ export async function startMock() {
     }
     if (req.method === 'POST' && path === '/v1/apps') {
       if (body.git_repository) return err(422, 'invalid_repository');
-      if (state.uploadsOff) return err(503, 'uploads_unavailable');
+      if (body.image !== undefined && !/^[a-z0-9][a-z0-9./:_@-]*$/.test(body.image)) return err(422, 'invalid_image');
+      if (state.uploadsOff && !body.image) return err(503, 'uploads_unavailable');
+      if (body.image && !body.name) body.name = body.image.split('/').pop().split(':')[0];
       if (!body.name) return err(422, 'name_required');
       if (body.target === 'server' && body.server_id !== 7) return err(404, 'server_not_found');
       const uuid = randomUUID();
@@ -94,6 +96,8 @@ export async function startMock() {
         server_id: body.target === 'server' ? body.server_id : null,
         git_repository: null,
         git_branch: null,
+        image: body.image ?? null,
+        port: body.port ?? null,
       };
       state.apps.set(uuid, app);
       state.env.set(uuid, new Map());
@@ -128,6 +132,19 @@ export async function startMock() {
     if ((p = m(/^\/v1\/apps\/([^/]+)\/deploy$/)) && req.method === 'POST') {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
+      if (body.image !== undefined && !app.image) return err(422, 'not_an_image_app');
+      if (app.image) {
+        if (body.image !== undefined) {
+          if (!/^[a-z0-9][a-z0-9./:_@-]*$/.test(body.image)) return err(422, 'invalid_image');
+          app.image = body.image;
+        }
+        const uuid = randomUUID();
+        const dep = { uuid, app_uuid: p[1], upload_id: null, image: app.image, status: 'queued', type: 'deploy', branch: null,
+          commit_hash: null, commit_message: `Image ${app.image}`, created_at: '2026-12-09T13:00:00Z', polls: 0, fail: false, entries: [] };
+        state.deployments.set(uuid, dep);
+        app.status = 'deploying';
+        return send(202, pub(dep));
+      }
       // No body: the app's last deployed upload, while it is kept (brain: `uploads::last_usable`).
       const uploadId = body.upload_id ?? state.lastUpload.get(p[1]);
       if (!uploadId) return err(422, 'upload_required');

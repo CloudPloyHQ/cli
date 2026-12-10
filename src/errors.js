@@ -45,6 +45,8 @@ export const EXPLAIN = {
   internal_error: 'CloudPloy could not do this right now. Try again in a minute.',
   invalid_request: 'CloudPloy did not accept the request. Update the CLI (`npm i -g cloudploy@latest`) and try again.',
   // Apps
+  invalid_image: 'The image is not a valid registry reference, such as nginx:1.27 or ghcr.io/owner/app:v2.',
+  not_an_image_app: 'The linked app deploys from Git or a folder, not an image. Drop --image, or run `cloudploy up --image` in a new folder.',
   name_required: 'An app without a Git repository needs a name. Pass --name.',
   invalid_repository: 'This CloudPloy API cannot make an app without a Git repository (folder uploads are not set up there).',
   cloud_unavailable: 'This team cannot run apps on CloudPloy Cloud right now. Use --server <id> to deploy to one of your servers.',
