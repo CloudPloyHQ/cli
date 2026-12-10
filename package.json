@@ -4,7 +4,7 @@
   "description": "Deploy a local folder to CloudPloy, no Git needed. Built for coding agents: JSON output when piped.",
   "keywords": ["cloudploy", "deploy", "cli", "paas", "hosting"],
   "homepage": "https://cloudploy.com",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "cloudploy": "bin/cloudploy.js"
@@ -12,7 +12,8 @@
   "files": [
     "bin",
     "src",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"

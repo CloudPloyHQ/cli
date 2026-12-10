@@ -52,3 +52,7 @@ and symbolic links. Links are stored as links (never followed); a link that poin
 folder is left out with a warning. Everything `.gitignore` leaves out stays out, and
 `.cloudployignore` (same syntax) can add rules or bring files back with `!`. `node_modules` is
 uploaded unless an ignore file leaves it out. `cloudploy up --dry-run` lists what would go.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
