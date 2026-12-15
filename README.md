@@ -56,3 +56,7 @@ uploaded unless an ignore file leaves it out. `cloudploy up --dry-run` lists wha
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

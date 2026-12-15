@@ -2,7 +2,13 @@
   "name": "cloudploy",
   "version": "0.1.0",
   "description": "Deploy a local folder to CloudPloy, no Git needed. Built for coding agents: JSON output when piped.",
-  "keywords": ["cloudploy", "deploy", "cli", "paas", "hosting"],
+  "keywords": [
+    "cloudploy",
+    "deploy",
+    "cli",
+    "paas",
+    "hosting"
+  ],
   "homepage": "https://cloudploy.com",
   "license": "MIT",
   "type": "module",
@@ -24,5 +30,8 @@
   },
   "dependencies": {
     "ignore": "^7.0.5"
+  },
+  "bugs": {
+    "url": "https://cloudploy.com/contact"
   }
 }
