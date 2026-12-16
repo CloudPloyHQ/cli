@@ -1,6 +1,3 @@
-// A stand-in for brain's public API (the routes the CLI calls) and for the S3 presigned PUT.
-// It answers as brain does: `{"error": "<code>"}` bodies, 201/202 codes, paged lists.
-
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -14,16 +11,12 @@ export async function startMock() {
     apps: new Map(),
     uploads: new Map(),
     deployments: new Map(),
-    /** app uuid -> the upload it deployed last. */
     lastUpload: new Map(),
     env: new Map(),
     requests: [],
     puts: [],
-    /** Set to a code to make the next upload request fail with it (e.g. spend_cap_reached). */
     uploadError: null,
-    /** The next deploy fails. */
     failNext: false,
-    /** Folder uploads not configured: an app without a repository is `uploads_unavailable`. */
     uploadsOff: false,
   };
 
@@ -40,7 +33,6 @@ export async function startMock() {
     };
     const err = (status, code, extra = {}) => send(status, { error: code, ...extra });
 
-    // S3: the presigned PUT. Only `content-length` is signed; it must equal the size.
     if (path.startsWith('/s3/')) {
       if (req.method !== 'PUT') return err(405, 'method_not_allowed');
       const id = path.slice(4);
@@ -145,14 +137,12 @@ export async function startMock() {
         app.status = 'deploying';
         return send(202, pub(dep));
       }
-      // No body: the app's last deployed upload, while it is kept (brain: `uploads::last_usable`).
       const uploadId = body.upload_id ?? state.lastUpload.get(p[1]);
       if (!uploadId) return err(422, 'upload_required');
       const up = state.uploads.get(uploadId);
       if (!body.upload_id && (!up || up.expired)) return err(422, 'upload_required');
       if (!up || up.app !== p[1]) return err(404, 'upload_not_found');
       if (!up.body) return err(409, 'upload_incomplete');
-      // brain's worker check, in short: a gzip tar with relative paths only.
       let entries;
       try {
         entries = list(gunzipSync(up.body));
@@ -191,7 +181,6 @@ export async function startMock() {
       if (!dep || dep.app_uuid !== p[1]) return err(404, 'not_found');
       const after = Number(url.searchParams.get('after') ?? 0);
       dep.polls += 1;
-      // Lines come in over two polls; the deploy ends on the second.
       const all = [
         { seq: 1, step: 'fetch', stream: 'info', line: `Folder upload: ${dep.entries.length} entries`, at: '2026-12-09T13:00:01Z' },
         { seq: 2, step: 'build', stream: 'out', line: 'Building image', at: '2026-12-09T13:00:02Z' },

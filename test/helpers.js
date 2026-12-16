@@ -4,12 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cloudploy.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cloudploy.js');
 
-/**
- * Makes a folder from a spec: `{ 'a/b.txt': 'text', 'link': { symlink: 'a/b.txt' },
- * 'run.sh': { content: '#!/bin/sh', mode: 0o755 }, 'empty/': null }`.
- */
 export async function tree(spec) {
   const root = await mkdtemp(join(tmpdir(), 'cloudploy-test-'));
   for (const [path, v] of Object.entries(spec)) {
@@ -28,7 +24,6 @@ export async function tree(spec) {
   return root;
 }
 
-/** Runs the real bin with stdout piped (so JSON mode is on), in `cwd`. */
 export function run(args, { cwd, env = {}, input } = {}) {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [BIN, ...args], {
@@ -50,7 +45,6 @@ export function run(args, { cwd, env = {}, input } = {}) {
   });
 }
 
-/** A writable that collects text; `isTTY` makes the CLI print for people. */
 export function sink(isTTY = false) {
   const s = { isTTY, text: '', write(c) { s.text += c; return true; } };
   return s;

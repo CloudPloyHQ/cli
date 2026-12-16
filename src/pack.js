@@ -1,8 +1,3 @@
-// Packs a folder as a gzip tar the way brain's upload check accepts it: relative paths only,
-// files, folders and symbolic links that stay inside the folder (links are stored, never
-// followed), honouring .gitignore and .cloudployignore at every level and always leaving
-// out .git.
-
 import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, readFile, readdir, readlink, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,35 +10,27 @@ import ignore from 'ignore';
 import { entryHeader, padding, end } from './tar.js';
 import { CliError } from './errors.js';
 
-/** brain's limits (`deploy::upload`). */
-export const MAX_BYTES = 200 * 1024 * 1024;
-export const MAX_EXTRACTED = 1024 * 1024 * 1024;
-export const MAX_ENTRIES = 100_000;
+const MAX_BYTES = 200 * 1024 * 1024;
+const MAX_EXTRACTED = 1024 * 1024 * 1024;
+const MAX_ENTRIES = 100_000;
 const MAX_PATH = 4096;
 const MAX_HOPS = 40;
 
-/** Never uploaded, whatever the ignore files say. */
 const ALWAYS = new Set(['.git']);
 const IGNORE_FILES = ['.gitignore', '.cloudployignore'];
 
-/**
- * The ignore rules of one folder: its .gitignore, then its .cloudployignore (so a `!` line in
- * .cloudployignore can bring back what .gitignore leaves out).
- */
 async function matcherFor(root, rel) {
   let text = '';
   for (const f of IGNORE_FILES) {
     try {
       text += `${await readFile(join(root, rel, f), 'utf8')}\n`;
     } catch {
-      // none here
     }
   }
   return text.trim() ? { base: rel, ig: ignore().add(text) } : null;
 }
 
-/** Whether `rel` is ignored, asking every matcher from the root down; the deepest decides. */
-export function ignored(matchers, rel, isDir) {
+function ignored(matchers, rel, isDir) {
   let out = false;
   for (const m of matchers) {
     const sub = m.base ? rel.slice(m.base.length + 1) : rel;
@@ -54,11 +41,6 @@ export function ignored(matchers, rel, isDir) {
   return out;
 }
 
-/**
- * brain's `inside`: resolves a symlink target from the link's folder through the archive's own
- * links; false when it is absolute, climbs above the root or loops.
- * @param {string[]} dir @param {string} target @param {Map<string,string>} links
- */
 export function inside(dir, target, links) {
   if (!target || target.startsWith('/') || target.includes('\0')) return false;
   const cur = [...dir];
@@ -83,13 +65,6 @@ export function inside(dir, target, links) {
   return true;
 }
 
-/**
- * Lists what would be uploaded, in archive order (each folder before what is in it).
- * @param {string} root
- * @returns {Promise<{entries: Array<{path: string, type: 'file'|'dir'|'symlink', size: number,
- *   mode: number, mtime: number, linkname?: string}>, skipped: Array<{path: string, reason: string}>,
- *   bytes: number}>}
- */
 export async function collect(root) {
   const entries = [];
   const skipped = [];
@@ -106,7 +81,7 @@ export async function collect(root) {
       try {
         st = await lstat(join(root, path));
       } catch {
-        continue; // removed meanwhile
+        continue;
       }
       const isDir = st.isDirectory();
       if (ignored(here, path, isDir)) continue;
@@ -132,7 +107,6 @@ export async function collect(root) {
   }
   await walk('', []);
 
-  // Leave out links that point outside the folder; repeat, as one link may resolve through another.
   for (;;) {
     const links = new Map(entries.filter((e) => e.type === 'symlink').map((e) => [e.path, e.linkname]));
     const bad = entries.find(
@@ -147,8 +121,7 @@ export async function collect(root) {
   return { entries, skipped, bytes };
 }
 
-/** The largest top-level entries by unpacked size, for the over-the-limit message. */
-export function largest(entries, n = 5) {
+function largest(entries, n = 5) {
   const by = new Map();
   for (const e of entries) {
     const top = e.path.split('/')[0];
@@ -172,13 +145,6 @@ function tooLarge(what, entries) {
   );
 }
 
-/**
- * Packs `root` into a gzip tar in a temporary folder.
- * @param {string} root
- * @param {{maxBytes?: number}} [opts]
- * @returns {Promise<{file: string, size: number, files: number, entries: number, bytes: number,
- *   skipped: Array<{path: string, reason: string}>, paths: string[], cleanup: () => Promise<void>}>}
- */
 export async function pack(root, opts = {}) {
   const maxBytes = opts.maxBytes ?? MAX_BYTES;
   const { entries, skipped, bytes } = await collect(root);
