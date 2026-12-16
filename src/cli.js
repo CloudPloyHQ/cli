@@ -1,5 +1,3 @@
-// `cloudploy`: deploy a local folder to CloudPloy with no Git, and manage the app it made.
-
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -112,12 +110,6 @@ const COMMANDS = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Runs one command. Returns the exit code.
- * @param {string[]} argv
- * @param {{env?: NodeJS.ProcessEnv, cwd?: string, stdout?: any, stderr?: any, stdin?: any,
- *   pollMs?: number}} [io]
- */
 export async function main(argv, io = {}) {
   const env = io.env ?? process.env;
   const stdout = io.stdout ?? process.stdout;
@@ -126,7 +118,6 @@ export async function main(argv, io = {}) {
   const cwd = io.cwd ?? process.cwd();
   const pollMs = io.pollMs ?? (Number(env.CLOUDPLOY_POLL_MS) || 2000);
 
-  // The command is the first positional once every option (and its value) is set aside.
   const all = Object.assign({}, GLOBAL, ...Object.values(COMMANDS));
   let cmd;
   try {
@@ -191,15 +182,12 @@ export async function main(argv, io = {}) {
   }
 }
 
-// ---------- helpers
-
 async function readAll(stream) {
   const chunks = [];
   for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Asks on stderr; `hidden` echoes nothing (for the token). */
 function ask(question, { stdin, stderr, hidden = false }) {
   return new Promise((done) => {
     const rl = createInterface({ input: stdin, output: stderr, terminal: true });
@@ -216,7 +204,6 @@ function ask(question, { stdin, stderr, hidden = false }) {
   });
 }
 
-/** The app to act on: --app, else the nearest .cloudploy.json. */
 async function linkedApp(ctx) {
   if (ctx.opts.app) return { app: ctx.opts.app };
   const link = await findLink(ctx.cwd);
@@ -235,8 +222,6 @@ function consoleUrl(env, team, uuid) {
 function brief(app) {
   return { uuid: app.uuid, name: app.name, status: app.status, url: appUrl(app) };
 }
-
-// ---------- login, logout, whoami
 
 async function login(ctx) {
   const { out, stdin, stderr, api } = ctx;
@@ -282,8 +267,6 @@ async function whoami(ctx) {
   );
 }
 
-// ---------- link
-
 async function link(ctx) {
   const { api, out, args, cwd, stdin, stderr } = ctx;
   const want = args[0] ?? ctx.opts.app;
@@ -314,8 +297,6 @@ async function link(ctx) {
   const path = await writeLink(cwd, { app: app.uuid, name: app.name, team: account.team.slug });
   out.result({ app: { uuid: app.uuid, name: app.name }, team: account.team.slug, file: path }, `Linked ${cwd} to ${app.name} (${app.uuid}).`);
 }
-
-// ---------- up
 
 async function up(ctx) {
   const { api, out, opts, args, env } = ctx;
@@ -370,7 +351,6 @@ async function up(ctx) {
       throw e;
     }
   } else {
-    // An image app is named after its image unless --name says otherwise.
     const name = (opts.name ?? (image ? '' : basename(dir))).trim();
     const input = opts.server ? { target: 'server', server_id: Number(opts.server) } : { target: 'cloud' };
     if (name) input.name = name;
@@ -387,7 +367,6 @@ async function up(ctx) {
     try {
       app = await api.app(app.uuid);
     } catch {
-      // the create answer is enough
     }
   }
 
@@ -435,41 +414,8 @@ async function up(ctx) {
   }
 }
 
-/** Prints the queued result (--detach) or follows the deploy to its end. */
 async function finishDeploy(ctx, app, deployment, base) {
   const { api, out, opts } = ctx;
-  if (opts.detach) {
-    out.result(
-      { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
-      `Deploy queued. Follow it with \`cloudploy logs --build --follow\`.`,
-    );
-    return 0;
-  }
-  const final = await followDeploy(ctx, app.uuid, deployment.uuid);
-  const view = await api.app(app.uuid).catch(() => app);
-  const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
-  if (final.status !== 'success') {
-    throw new CliError('deploy_failed', `The deploy ${final.status === 'cancelled' ? 'was cancelled' : 'failed'}. The log above says why; \`cloudploy logs --build\` shows it again.`, {
-      details: result,
-    });
-  }
-  const url = appUrl(view);
-  out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
-  return 0;
-}
-
-// ---------- redeploy
-
-async function redeploy(ctx) {
-  const { api, out, opts, args, env } = ctx;
-  if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
-  const link = await linkedApp(ctx);
-  const app = await api.app(link.app);
-  const deployment = await api.deploy(app.uuid);
-  const cUrl = consoleUrl(env, link.team, app.uuid);
-  out.info(`Redeploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
-  const source = deployment.upload_id ? { upload_id: deployment.upload_id } : { branch: deployment.branch ?? null };
-  const base = { app: brief(app), source, console_url: cUrl };
   if (opts.detach) {
     out.result(
       { ...base, deployment: { uuid: deployment.uuid, status: deployment.status } },
@@ -490,7 +436,18 @@ async function redeploy(ctx) {
   return 0;
 }
 
-/** Prints a deploy's log until it ends; returns the deployment. */
+async function redeploy(ctx) {
+  const { api, out, args, env } = ctx;
+  if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
+  const link = await linkedApp(ctx);
+  const app = await api.app(link.app);
+  const deployment = await api.deploy(app.uuid);
+  const cUrl = consoleUrl(env, link.team, app.uuid);
+  out.info(`Redeploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
+  const source = deployment.upload_id ? { upload_id: deployment.upload_id } : { branch: deployment.branch ?? null };
+  return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
+}
+
 async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
   const { api, out, pollMs } = ctx;
   let after = 0;
@@ -527,8 +484,6 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
   return api.deployment(depUuid);
 }
 
-// ---------- logs
-
 async function logs(ctx) {
   const { api, out, opts, pollMs } = ctx;
   const { app } = await linkedApp(ctx);
@@ -562,7 +517,6 @@ async function logs(ctx) {
     running = page.running;
     if (first && !running) out.warn('No copy of the app is running now.');
     for (const l of page.lines ?? []) {
-      // `since` is inclusive of its second at most: drop lines already printed.
       const key = `${l.at}\n${l.line}`;
       if (l.at === since && seenAt.has(key)) continue;
       if (l.at !== since) {
@@ -579,8 +533,6 @@ async function logs(ctx) {
   out.result({ app, running }, undefined);
   return 0;
 }
-
-// ---------- status, open
 
 async function status(ctx) {
   const { api, out } = ctx;
@@ -644,8 +596,6 @@ async function open(ctx) {
   if (!out.json) launch(url);
   out.result({ url, opened: !out.json }, url);
 }
-
-// ---------- env
 
 async function envCmd(ctx) {
   const { api, out, opts, args } = ctx;

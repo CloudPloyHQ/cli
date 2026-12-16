@@ -32,7 +32,6 @@ test('up: creates and links a Cloud app, uploads with the signed Content-Length,
   const r = await run(['up', '--name', 'shop'], { cwd: dir, env });
   assert.equal(r.code, 0, r.stdout + r.stderr);
 
-  // NDJSON: log lines, then one result.
   const logs = r.json.filter((o) => o.type === 'log');
   assert.deepEqual(logs.map((l) => l.line), ['Folder upload: 5 entries', 'Building image', 'Live']);
   assert.equal(r.last.ok, true);
@@ -43,21 +42,18 @@ test('up: creates and links a Cloud app, uploads with the signed Content-Length,
   assert.match(r.last.console_url, /\/t\/test-team\/apps\//);
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
 
-  // The app was made without a repository, on CloudPloy Cloud.
   const create = mock.state.requests.find((q) => q.method === 'POST' && q.path === '/v1/apps');
   assert.ok(create);
   const link = JSON.parse(await readFile(join(dir, '.cloudploy.json'), 'utf8'));
   assert.equal(link.app, r.last.app.uuid);
   assert.equal(link.team, 'test-team');
 
-  // The PUT carried exactly the signed size and nothing else of note.
   assert.equal(mock.state.puts.length, 1);
   assert.equal(mock.state.puts[0].size, r.last.upload.size);
   assert.deepEqual(mock.state.puts[0].extraHeaders, []);
   const put = mock.state.requests.find((q) => q.method === 'PUT');
   assert.equal(put.headers.authorization, undefined, 'the token never goes to storage');
 
-  // What was uploaded: ignore files honoured, .git left out (the new link file goes along).
   const dep = [...mock.state.deployments.values()][0];
   assert.deepEqual(dep.entries.map((e) => e.path).sort(), ['.cloudploy.json', '.cloudployignore', '.gitignore', 'index.js', 'package.json']);
 });

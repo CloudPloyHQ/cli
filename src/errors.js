@@ -1,11 +1,4 @@
-// Errors carry brain's code as is, with one line saying what it means and what to do.
-
 export class CliError extends Error {
-  /**
-   * @param {string} code brain's error code, or one of the CLI's own
-   * @param {string} message one line for a person or an agent
-   * @param {{status?: number, details?: object, exitCode?: number}} [extra]
-   */
   constructor(code, message, extra = {}) {
     super(message);
     this.code = code;
@@ -32,7 +25,6 @@ export class UsageError extends CliError {
 
 const TOKENS = 'Settings > API tokens in the CloudPloy console';
 
-/** One line per code brain can return on the routes the CLI calls. */
 export const EXPLAIN = {
   invalid_token: `The token is not valid, expired or was revoked. Make a new one under ${TOKENS} and run \`cloudploy login\` (or set CLOUDPLOY_TOKEN).`,
   insufficient_scope: `This token may only read. Make one with "Allow changes" under ${TOKENS}, then run \`cloudploy login\`.`,
@@ -44,7 +36,6 @@ export const EXPLAIN = {
   unavailable: 'CloudPloy could not do this right now. Try again in a minute.',
   internal_error: 'CloudPloy could not do this right now. Try again in a minute.',
   invalid_request: 'CloudPloy did not accept the request. Update the CLI (`npm i -g cloudploy@latest`) and try again.',
-  // Apps
   invalid_image: 'The image is not a valid registry reference, such as nginx:1.27 or ghcr.io/owner/app:v2.',
   not_an_image_app: 'The linked app deploys from Git or a folder, not an image. Drop --image, or run `cloudploy up --image` in a new folder.',
   name_required: 'An app without a Git repository needs a name. Pass --name.',
@@ -64,7 +55,6 @@ export const EXPLAIN = {
   unsupported_app: 'This app cannot be managed through the API. Use the CloudPloy console.',
   app_deleting: 'The app is being deleted.',
   teardown_in_progress: 'The app is being deleted.',
-  // Deploys and uploads
   deploy_in_progress: 'A deploy of this app is running. Follow it with `cloudploy logs --build --follow`, then try again.',
   spend_cap_reached: 'The team is over its monthly spend limit, so CloudPloy Cloud apps and CloudPloy servers cannot be deployed, started or created. A team owner can raise the limit in the console\'s billing settings.',
   upload_required: 'This app has no Git repository and no uploaded folder from the last 7 days to deploy again. Run `cloudploy up`.',
@@ -76,22 +66,18 @@ export const EXPLAIN = {
   upload_too_large: 'The archive is over 200 MB. Leave large files out with .cloudployignore and run again.',
   uploads_unavailable: 'Folder uploads are not available on CloudPloy right now. Try again later, or deploy from Git.',
   invalid_size: 'The archive is empty.',
-  // Env
   invalid_variables: 'Some variables are not valid; nothing was saved.',
   managed_variable: 'CloudPloy manages that variable for this app; it cannot be changed here.',
   protected_key: 'CloudPloy sets that variable itself; choose another name.',
   dangerous_key: 'That variable name would break the container; choose another name.',
-  // Logs
   logs_unavailable: 'Logs cannot be read right now. Try again in a minute.',
   not_deployed: 'The app has not been deployed yet. Run `cloudploy up`.',
-  // The CLI's own
   network_error: 'Could not reach the CloudPloy API. Check the connection (or --api / CLOUDPLOY_API) and try again.',
   not_logged_in: 'Not logged in. Run `cloudploy login`, or set CLOUDPLOY_TOKEN to an API token.',
   not_linked: 'This folder is not linked to an app. Run `cloudploy link`, or `cloudploy up` to create one.',
 };
 
-/** The sentence for an env issue code (`EnvIssue.code`). */
-export const ENV_ISSUES = {
+const ENV_ISSUES = {
   empty_key: 'the key is empty',
   invalid_key: 'keys are letters, digits and _, not starting with a digit',
   dangerous_key: 'that name would break the container',
@@ -103,7 +89,6 @@ export const ENV_ISSUES = {
   total_size_exceeded: 'all variables together are too large',
 };
 
-/** A CliError from an API error body. */
 export function fromApi(status, body, retryAfter) {
   const code = (body && typeof body.error === 'string' && body.error) || `http_${status}`;
   let message = EXPLAIN[code] ?? (body && body.message) ?? `CloudPloy answered ${status} (${code}).`;

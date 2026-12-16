@@ -1,33 +1,20 @@
-// brain's public API (https://brain.cloudploy.com, `Authorization: Bearer <token>`).
-
 import { createReadStream, readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 
-import { CliError, fromApi } from './errors.js';
+import { CliError, EXPLAIN, fromApi } from './errors.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-export const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
+const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
 
 export class Api {
-  /** @param {{base: string, token?: string}} o */
   constructor({ base, token }) {
     this.base = base;
     this.token = token;
   }
 
-  requireToken() {
-    if (!this.token) {
-      throw new CliError('not_logged_in', 'Not logged in. Run `cloudploy login`, or set CLOUDPLOY_TOKEN to an API token.');
-    }
-  }
-
-  /**
-   * One JSON request; a non-2xx answer throws a CliError with brain's code.
-   * @param {string} method @param {string} path @param {unknown} [body]
-   */
   async request(method, path, body) {
-    this.requireToken();
+    if (!this.token) throw new CliError('not_logged_in', EXPLAIN.not_logged_in);
     const headers = {
       Authorization: `Bearer ${this.token}`,
       Accept: 'application/json',
@@ -69,7 +56,6 @@ export class Api {
     return this.get('/v1/account');
   }
 
-  /** Every app of the token's team (follows `next_cursor`). */
   async apps() {
     const out = [];
     let cursor;
@@ -95,7 +81,6 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(uuid)}/uploads`, { size });
   }
 
-  /** Deploys `uploadId`; without it (no body) the app's branch, or its last deployed upload. */
   deploy(uuid, uploadId, image) {
     const body = image !== undefined ? { image } : uploadId !== undefined ? { upload_id: uploadId } : undefined;
     return this.request('POST', `/v1/apps/${enc(uuid)}/deploy`, body);
@@ -134,11 +119,6 @@ function enc(s) {
   return encodeURIComponent(s);
 }
 
-/**
- * PUTs a file to a presigned URL with exactly `Content-Length: size` and no other header: the
- * URL's signature covers `host` and `content-length` only.
- * @param {string} url @param {string} file @param {number} size
- */
 export function putFile(url, file, size) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);

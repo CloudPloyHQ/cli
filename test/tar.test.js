@@ -9,8 +9,8 @@ import { inside, pack } from '../src/pack.js';
 import { entryHeader, list, end } from '../src/tar.js';
 import { tree } from './helpers.js';
 
-const LONG = `${'deep/'.repeat(30)}file-with-a-long-name.txt`; // 175 bytes: ustar prefix/name
-const LONGER = `${'x'.repeat(120)}/${'y'.repeat(150)}.txt`; // no ustar split: PAX path
+const LONG = `${'deep/'.repeat(30)}file-with-a-long-name.txt`;
+const LONGER = `${'x'.repeat(120)}/${'y'.repeat(150)}.txt`;
 
 async function packed(spec, opts) {
   const root = await tree(spec);
@@ -58,10 +58,8 @@ test('symlinks inside the folder are stored as links; escaping ones are left out
     'dangling': { symlink: 'not-there' },
   });
   const links = Object.fromEntries(entries.filter((e) => e.type === 'symlink').map((e) => [e.path, e.linkname]));
-  // `via` went through `up`; with `up` left out it names a path that is not there (as brain sees it).
   assert.deepEqual(links, { current: 'public', dangling: 'not-there', 'public/storage': '../storage/app/public', via: 'up/etc' });
   assert.deepEqual(p.skipped.map((s) => s.path).sort(), ['abs', 'sneaky', 'up']);
-  // Nothing is stored under a link (brain refuses that).
   assert.ok(!entries.some((e) => e.path.startsWith('public/storage/')));
   await p.cleanup();
 });
