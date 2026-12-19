@@ -50,11 +50,12 @@ When brain's API or limits change, update `test/mock-server.js` with it.
 
 ## Release
 
-Not published by agents. The owner publishes to npm:
+Publishing runs from GitHub Actions with npm trusted publishing (no token, provenance on by default):
 
-1. Bump `version` in `package.json` (semver), commit, tag `vX.Y.Z`, push.
-2. `npm ci && npm test && npm pack --dry-run` and check the file list (`bin/`, `src/`, README, LICENSE).
-3. `npm login` (the account that owns `cloudploy`; enable 2FA), then `npm publish` (add
-   `--provenance` when publishing from CI).
+1. Bump `version` in `package.json` (semver), commit and merge to `main`.
+2. Tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/publish.yml` runs the checks, requires the tag to match `package.json`, and runs `npm publish`.
+3. `npm view cloudploy version` shows the new version.
+
+One-time setup on npmjs.com (package `cloudploy` > Settings > Trusted Publisher): GitHub Actions, organization `CloudPloyHQ`, repository `cli`, workflow `publish.yml`, no environment.
 
 Never commit tokens; `.cloudploy.json` holds only the app uuid, name and team slug.
