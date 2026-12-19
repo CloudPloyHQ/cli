@@ -1,6 +1,6 @@
 {
   "name": "cloudploy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Deploy a local folder to CloudPloy, no Git needed. Built for coding agents: JSON output when piped.",
   "keywords": [
     "cloudploy",
@@ -9,7 +9,7 @@
     "paas",
     "hosting"
   ],
-  "homepage": "https://cloudploy.com",
+  "homepage": "https://cloudploy.com/docs/cli",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CloudPloyHQ/cli.git"
