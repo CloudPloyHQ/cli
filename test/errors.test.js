@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { EXPLAIN, fromApi } from '../src/errors.js';
+import { startMock, TOKEN } from './mock-server.js';
+import { run } from './helpers.js';
+
+const EVERY = ['invalid_token', 'sso_required', 'not_found', 'rate_limited', 'db_unavailable', 'internal_error', 'invalid_request'];
+const WRITE = ['insufficient_scope', 'forbidden', 'engine_not_enabled'];
+const BUSY = ['app_deleting', 'teardown_in_progress', 'deploy_in_progress'];
+
+const ROUTES = {
+  'GET /v1/account': [],
+  'GET /v1/apps': ['invalid_cursor', 'project_not_found', 'environment_not_found'],
+  'POST /v1/apps': [
+    ...WRITE, 'server_not_found', 'git_provider_not_found', 'repository_not_found', 'git_reconnect_required',
+    'database_offer_not_enabled', 'databases_not_enabled', 'database_limit_reached', 'server_database_limit_reached',
+    'invalid_repository', 'name_required', 'invalid_branch', 'invalid_type', 'unsupported_app', 'invalid_subdomain',
+    'subdomain_reserved', 'subdomain_taken', 'server_unavailable', 'git_provider_mismatch', 'plan_limit',
+    'cloud_not_supported', 'server_memory_low', 'cloud_unavailable', 'spend_cap_reached', 'limit_reached',
+    'invalid_target', 'cloudploy_server_needed', 'card_required', 'card_already_used', 'billing_unavailable',
+    'size_not_allowed', 'invalid_size', 'server_required', 'any_git_url_needs_server', 'image_with_repository',
+    'invalid_image', 'invalid_port', 'invalid_input', 'target_required', 'same_environment', 'project_not_found',
+    'environment_not_found', 'settings_not_enabled', 'settings_unsupported', 'git_provider_unavailable',
+    'uploads_unavailable', 'managed_unavailable', 'servers_unavailable',
+  ],
+  'GET /v1/apps/{uuid}': [],
+  'POST /v1/apps/{uuid}/uploads': [...WRITE, 'app_deleting', 'spend_cap_reached', 'upload_too_large', 'invalid_size', 'uploads_unavailable'],
+  'POST /v1/apps/{uuid}/deploy': [
+    ...WRITE, ...BUSY, 'upload_not_found', 'upload_incomplete', 'spend_cap_reached', 'upload_expired', 'invalid_image',
+    'not_an_image_app', 'empty_secrets', 'upload_required', 'server_unavailable', 'unsupported_app', 'upload_too_large',
+    'uploads_unavailable', 'scale_in_progress',
+  ],
+  'GET /v1/apps/{uuid}/deployments': ['invalid_cursor'],
+  'GET /v1/apps/{uuid}/deployments/{deployment}/logs': [],
+  'GET /v1/deployments/{uuid}': [],
+  'GET /v1/apps/{uuid}/runtime-logs': ['forbidden', 'server_unavailable', 'logs_unavailable'],
+  'GET /v1/apps/{uuid}/env': [],
+  'PATCH /v1/apps/{uuid}/env': [...WRITE, 'app_deleting', 'invalid_variables', 'managed_variable', 'unavailable'],
+  'POST /v1/apps/{uuid}/restart': [...WRITE, ...BUSY, 'not_deployed', 'app_stopped', 'restart_in_progress'],
+  'POST /v1/apps/{uuid}/stop': [...WRITE, ...BUSY, 'not_deployed', 'scale_in_progress', 'already_stopped', 'restart_in_progress'],
+  'POST /v1/apps/{uuid}/start': [...WRITE, ...BUSY, 'scale_in_progress', 'not_stopped', 'restart_in_progress', 'spend_cap_reached'],
+  'POST /v1/apps/{uuid}/rollback': [
+    ...WRITE, ...BUSY, 'scale_in_progress', 'no_previous_image', 'nothing_to_roll_back', 'rollback_unavailable',
+    'already_deployed', 'server_unavailable', 'unsupported_app', 'empty_secrets', 'spend_cap_reached',
+  ],
+  'POST /v1/apps/{uuid}/scale': [
+    ...WRITE, ...BUSY, 'not_deployed', 'restart_in_progress', 'app_stopped', 'scale_in_progress', 'invalid_replicas',
+    'invalid_size', 'one_copy', 'plan_limit', 'cloud_unavailable', 'size_not_allowed', 'limit_reached', 'invalid_autoscale',
+    'autoscale_cloud_only', 'autoscale_unavailable', 'sleep_unavailable', 'server_memory_low', 'cloud_host_full',
+    'autoscale_changed', 'spend_cap_reached',
+  ],
+  'GET /v1/apps/{uuid}/domains': [],
+  'POST /v1/apps/{uuid}/domains': [...WRITE, 'teardown_in_progress', 'invalid_domain', 'reserved_domain', 'domain_in_use'],
+  'POST /v1/apps/{uuid}/domains/{domain}/verify': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'no_server'],
+  'DELETE /v1/apps/{uuid}/domains/{domain}': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'primary_domain'],
+  'GET /v1/databases': ['project_not_found', 'environment_not_found', 'databases_not_enabled'],
+  'POST /v1/databases/{id}/links': [
+    ...WRITE, 'app_not_found', 'databases_not_enabled', 'database_deleting', 'already_linked', 'invalid_var_name',
+    'var_name_taken', 'different_environment', 'different_server', 'database_managed', 'private_network_required',
+  ],
+};
+
+test('every code brain returns on the CLI\'s routes has a sentence that says what to do', () => {
+  for (const [route, codes] of Object.entries(ROUTES)) {
+    for (const code of [...EVERY, ...codes]) {
+      const sentence = EXPLAIN[code];
+      assert.equal(typeof sentence, 'string', `${route}: no sentence for ${code}`);
+      assert.match(sentence, /^[A-Z`].*\.$/s, `${code}: a full sentence`);
+      assert.ok(!sentence.includes('\u2014'), `${code}: no em dash`);
+      const e = fromApi(422, { error: code });
+      assert.equal(e.code, code);
+      assert.ok(!e.message.startsWith('CloudPloy answered'), `${route}: ${code} falls back`);
+    }
+  }
+});
+
+test('a code without a sentence still names the status and the code', () => {
+  const e = fromApi(418, { error: 'brand_new_code' });
+  assert.equal(e.code, 'brand_new_code');
+  assert.equal(e.message, 'CloudPloy answered 418 (brand_new_code).');
+  assert.equal(e.exitCode, 1);
+});
+
+test('billing refusals say where to fix them', () => {
+  assert.match(EXPLAIN.card_required, /card/);
+  assert.match(EXPLAIN.card_required, /--server/);
+  assert.match(EXPLAIN.card_already_used, /plan/);
+  assert.match(EXPLAIN.app_stopped, /cloudploy start/);
+  assert.match(EXPLAIN.sso_required, /single sign-on/);
+});
+
+test('whoami and login: a 404 on the account says the API may be off for the team, not "No such app"', async () => {
+  const mock = await startMock();
+  mock.state.apiOff = true;
+  try {
+    const dir = await mkdtemp(join(tmpdir(), 'cloudploy-cfg-'));
+    const env = { CLOUDPLOY_CONFIG_DIR: dir, CLOUDPLOY_API: mock.url };
+    const w = await run(['whoami'], { cwd: dir, env: { ...env, CLOUDPLOY_TOKEN: TOKEN } });
+    assert.equal(w.code, 1);
+    assert.equal(w.last.error.code, 'not_found');
+    assert.equal(w.last.error.status, 404);
+    assert.match(w.last.error.message, /API may not be turned on for the token's team/);
+    assert.doesNotMatch(w.last.error.message, /No such app/);
+    const l = await run(['login'], { cwd: dir, env, input: `${TOKEN}\n` });
+    assert.equal(l.code, 1);
+    assert.equal(l.last.error.code, 'not_found');
+    assert.match(l.last.error.message, /API may not be turned on for the token's team/);
+    mock.state.apiOff = false;
+    const s = await run(['status', '--app', '00000000-0000-4000-8000-000000000000'], { cwd: dir, env: { ...env, CLOUDPLOY_TOKEN: TOKEN } });
+    assert.equal(s.last.error.code, 'not_found');
+    assert.match(s.last.error.message, /No such app/);
+  } finally {
+    await mock.close();
+  }
+});

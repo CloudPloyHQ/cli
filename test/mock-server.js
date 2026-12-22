@@ -18,6 +18,7 @@ export async function startMock() {
     uploadError: null,
     failNext: false,
     uploadsOff: false,
+    apiOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
@@ -52,6 +53,7 @@ export async function startMock() {
     }
 
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return err(401, 'invalid_token');
+    if (state.apiOff) return err(404, 'not_found');
     let body = {};
     if (raw.length) {
       try {

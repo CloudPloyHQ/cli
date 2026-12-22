@@ -52,8 +52,13 @@ export class Api {
     return this.request('GET', path);
   }
 
-  account() {
-    return this.get('/v1/account');
+  async account() {
+    try {
+      return await this.get('/v1/account');
+    } catch (e) {
+      if (e.code === 'not_found') e.message = EXPLAIN.api_off;
+      throw e;
+    }
   }
 
   async apps() {
