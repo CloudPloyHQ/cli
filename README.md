@@ -31,6 +31,7 @@ Node.js 20 or newer.
 | `cloudploy stop` | Stops the app. It keeps its data and settings, and its addresses answer 503 until it is started. |
 | `cloudploy start` | Starts a stopped app. |
 | `cloudploy status` | State, address and latest deploy. |
+| `cloudploy deployments [-n <count>]` | The app's deploys, newest first: time, state, kind, uuid and message (20 by default, at most 100). |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
 | `cloudploy domains ls` | The app's custom domains, their state and the DNS records still to create. |
 | `cloudploy domains add <domain> [--primary]` | Adds a custom domain and prints the DNS records to create for it. With a Cloudflare connection CloudPloy creates the record itself. |
