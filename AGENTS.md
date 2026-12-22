@@ -43,6 +43,9 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
 
+Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless
+`autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone).
+
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
 at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.

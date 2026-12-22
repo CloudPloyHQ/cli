@@ -27,6 +27,7 @@ Node.js 20 or newer.
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
+| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large, `--autoscale 1-3` runs between two counts, and `--sleep` stops an idle app until its next request. Fixed copies turn autoscaling off. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
 | `cloudploy env unset KEY...` | Removes variables. |

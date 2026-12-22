@@ -99,6 +99,10 @@ export class Api {
     return this.get(`/v1/apps/${enc(app)}/deployments/${enc(deployment)}/logs?after=${after}&limit=1000`);
   }
 
+  scale(uuid, body) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/scale`, body);
+  }
+
   runtimeLogs(app, { lines, since } = {}) {
     const q = new URLSearchParams();
     if (lines) q.set('lines', String(lines));

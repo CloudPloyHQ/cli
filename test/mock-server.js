@@ -15,6 +15,7 @@ export async function startMock() {
     env: new Map(),
     requests: [],
     puts: [],
+    scaleBodies: [],
     uploadError: null,
     failNext: false,
     uploadsOff: false,
@@ -99,7 +100,7 @@ export async function startMock() {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
       const sub = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123`;
-      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: 1 } });
+      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: app.replicas ?? 1 } });
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/uploads$/)) && req.method === 'POST') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
@@ -193,6 +194,30 @@ export async function startMock() {
         state.apps.get(dep.app_uuid).status = dep.fail ? 'failed' : 'running';
       }
       return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= 2 });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/scale$/)) && req.method === 'POST') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      state.scaleBodies.push(body);
+      const cloud = app.server_id === null;
+      const shape = () => ({
+        app_uuid: p[1],
+        replicas: app.replicas ?? 1,
+        max_replicas: 3,
+        ...(cloud ? { size: app.size ?? 'tiny', autoscale: app.autoscale ?? null, sleep_when_idle: app.sleep ?? true } : {}),
+      });
+      if (body.sleep_when_idle !== undefined) app.sleep = body.sleep_when_idle;
+      if (body.sleep_when_idle !== undefined && body.replicas === undefined && !body.size && !body.autoscale) {
+        return send(200, { ...shape(), status: 'saved' });
+      }
+      if (body.autoscale && !cloud) return err(422, 'autoscale_cloud_only');
+      if (body.replicas === undefined && !body.autoscale) return err(422, 'invalid_replicas');
+      if (![...state.deployments.values()].some((d) => d.app_uuid === p[1])) return err(409, 'not_deployed');
+      if (body.size && !cloud) return err(422, 'invalid_size');
+      const n = body.replicas ?? Math.min(Math.max(app.replicas ?? 1, body.autoscale.min), body.autoscale.max);
+      if (n > 3) return send(422, { error: 'plan_limit', limit: 3 });
+      Object.assign(app, { replicas: n, size: body.size ?? app.size, autoscale: body.autoscale ?? null });
+      return send(202, { ...shape(), status: 'scaling' });
     }
     if ((p = m(/^\/v1\/deployments\/([^/]+)$/)) && req.method === 'GET') {
       const dep = state.deployments.get(p[1]);
