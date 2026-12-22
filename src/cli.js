@@ -39,7 +39,9 @@ Commands:
       --cloud              New app on CloudPloy Cloud (the default).
       --server <id>        New app on one of the team's servers.
       --name <name>        New app's name (default: the folder's name).
-      --detach             Return once the deploy is queued; do not stream the log.
+      -d, --detach         Return once the deploy is queued; do not stream the log.
+                           Agents and CI: use --detach, then poll \`cloudploy status\`.
+      --timeout <seconds>  Stop following after this long and exit 1. The deploy keeps running.
       --dry-run            List what would be uploaded; upload nothing.
       --image <ref>        Run a public registry image (nginx:1.27, ghcr.io/o/app:v2) instead
                            of uploading the folder; a linked image app switches to it.
@@ -47,7 +49,9 @@ Commands:
   redeploy                 Deploy the linked app again with nothing uploaded: its Git branch, or
                            for an app without one its last uploaded folder (kept 7 days), with
                            the current variables. Streams the deploy log; exits 1 if it fails.
-      --detach             Return once the deploy is queued; do not stream the log.
+      -d, --detach         Return once the deploy is queued; do not stream the log.
+                           Agents and CI: use --detach, then poll \`cloudploy status\`.
+      --timeout <seconds>  Stop following after this long and exit 1. The deploy keeps running.
   logs                     The app's runtime log (latest lines).
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
@@ -92,11 +96,12 @@ const COMMANDS = {
     server: { type: 'string' },
     name: { type: 'string' },
     detach: { type: 'boolean', short: 'd' },
+    timeout: { type: 'string' },
     'dry-run': { type: 'boolean' },
     image: { type: 'string' },
     port: { type: 'string' },
   },
-  redeploy: { detach: { type: 'boolean', short: 'd' } },
+  redeploy: { detach: { type: 'boolean', short: 'd' }, timeout: { type: 'string' } },
   logs: {
     build: { type: 'boolean' },
     deployment: { type: 'string' },
@@ -211,6 +216,12 @@ async function linkedApp(ctx) {
   return link;
 }
 
+function checkTimeout(opts) {
+  if (opts.timeout === undefined) return;
+  if (!/^[1-9]\d*$/.test(opts.timeout)) throw new UsageError('--timeout takes whole seconds, 1 or more.');
+  if (opts.detach) throw new UsageError('--timeout does not apply with --detach; nothing is followed.');
+}
+
 function appUrl(view) {
   return view.primary_url ?? view.default_url ?? view.url ?? null;
 }
@@ -314,6 +325,7 @@ async function up(ctx) {
     if (!Number.isInteger(n) || n < 1 || n > 65535) throw new UsageError('--port takes a number from 1 to 65535.');
   }
   if (image && opts['dry-run']) throw new UsageError('--dry-run lists a folder upload; --image uploads nothing.');
+  checkTimeout(opts);
 
   if (opts['dry-run']) {
     const { entries, skipped, bytes } = await collect(dir);
@@ -423,7 +435,15 @@ async function finishDeploy(ctx, app, deployment, base) {
     );
     return 0;
   }
-  const final = await followDeploy(ctx, app.uuid, deployment.uuid);
+  const deadline = opts.timeout === undefined ? Infinity : Date.now() + Number(opts.timeout) * 1000;
+  const final = await followDeploy(ctx, app.uuid, deployment.uuid, { deadline });
+  if (!final) {
+    throw new CliError(
+      'deploy_timeout',
+      `The deploy is still running after ${opts.timeout} s. It was not stopped. Check it with \`cloudploy status\`, or follow it with \`cloudploy logs --build --follow\`.`,
+      { details: { ...base, deployment: { uuid: deployment.uuid } } },
+    );
+  }
   const view = await api.app(app.uuid).catch(() => app);
   const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
   if (final.status !== 'success') {
@@ -439,6 +459,7 @@ async function finishDeploy(ctx, app, deployment, base) {
 async function redeploy(ctx) {
   const { api, out, args, env } = ctx;
   if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
+  checkTimeout(ctx.opts);
   const link = await linkedApp(ctx);
   const app = await api.app(link.app);
   const deployment = await api.deploy(app.uuid);
@@ -448,7 +469,7 @@ async function redeploy(ctx) {
   return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
 }
 
-async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
+async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = Infinity } = {}) {
   const { api, out, pollMs } = ctx;
   let after = 0;
   let step = null;
@@ -479,6 +500,7 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
     }
     if (page.next_after) continue;
     if (page.finished || !follow) break;
+    if (Date.now() >= deadline) return null;
     await sleep(pollMs);
   }
   return api.deployment(depUuid);

@@ -21,6 +21,7 @@ export async function startMock() {
     puts: [],
     uploadError: null,
     failNext: false,
+    finishAfter: 2,
     uploadsOff: false,
     apiOff: false,
   };
@@ -211,14 +212,14 @@ export async function startMock() {
         { seq: 1, step: 'fetch', stream: 'info', line: `Folder upload: ${dep.entries.length} entries`, at: '2026-12-09T13:00:01Z' },
         { seq: 2, step: 'build', stream: 'out', line: 'Building image', at: '2026-12-09T13:00:02Z' },
       ];
-      if (dep.polls >= 2) {
+      if (dep.polls >= state.finishAfter) {
         all.push(dep.fail
           ? { seq: 3, step: 'build', stream: 'err', line: 'error: build failed', at: '2026-12-09T13:00:03Z' }
           : { seq: 3, step: 'release', stream: 'info', line: 'Live', at: '2026-12-09T13:00:03Z' });
         dep.status = dep.fail ? 'failed' : 'success';
         state.apps.get(dep.app_uuid).status = dep.fail ? 'failed' : 'running';
       }
-      return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= 2 });
+      return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= state.finishAfter });
     }
     if ((p = m(/^\/v1\/deployments\/([^/]+)$/)) && req.method === 'GET') {
       const dep = state.deployments.get(p[1]);
