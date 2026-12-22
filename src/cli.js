@@ -442,18 +442,6 @@ async function finishDeploy(ctx, app, deployment, base) {
   return 0;
 }
 
-async function redeploy(ctx) {
-  const { api, out, args, env } = ctx;
-  if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
-  const link = await linkedApp(ctx);
-  const app = await api.app(link.app);
-  const deployment = await api.deploy(app.uuid);
-  const cUrl = consoleUrl(env, link.team, app.uuid);
-  out.info(`Redeploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
-  const source = deployment.upload_id ? { upload_id: deployment.upload_id } : { branch: deployment.branch ?? null };
-  return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
-}
-
 async function rollback(ctx) {
   const { api, out, args, env } = ctx;
   if (args.length) throw new UsageError('`cloudploy rollback` takes no argument; it goes back one release. Run it in a linked folder, or pass --app.');
@@ -470,6 +458,18 @@ async function rollback(ctx) {
   }
   out.info(`Rolling back ${app.name} (deployment ${r.deployment})`);
   return finishDeploy(ctx, app, await api.deployment(r.deployment), base);
+}
+
+async function redeploy(ctx) {
+  const { api, out, args, env } = ctx;
+  if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
+  const link = await linkedApp(ctx);
+  const app = await api.app(link.app);
+  const deployment = await api.deploy(app.uuid);
+  const cUrl = consoleUrl(env, link.team, app.uuid);
+  out.info(`Redeploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
+  const source = deployment.upload_id ? { upload_id: deployment.upload_id } : { branch: deployment.branch ?? null };
+  return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
 }
 
 async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
