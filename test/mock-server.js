@@ -14,6 +14,10 @@ export async function startMock() {
     lastUpload: new Map(),
     env: new Map(),
     requests: [],
+    idempotent: new Map(),
+    dropAnswer: null,
+    dropForever: false,
+    busyOnce: null,
     puts: [],
     uploadError: null,
     failNext: false,
@@ -28,9 +32,18 @@ export async function startMock() {
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
     state.requests.push({ method: req.method, path, headers: req.headers });
-    const send = (status, body, headers = {}) => {
+    const key = req.method === 'POST' ? req.headers['idempotency-key'] : undefined;
+    const write = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(body === undefined ? '' : JSON.stringify(body));
+    };
+    const send = (status, body, headers = {}) => {
+      if (key && ![401, 405, 429].includes(status) && status < 500) state.idempotent.set(key, { hash: `${path}\n${raw}`, status, body });
+      if (req.method === 'POST' && state.dropAnswer?.test(path)) {
+        if (!state.dropForever) state.dropAnswer = null;
+        return req.socket.destroy();
+      }
+      write(status, body, headers);
     };
     const err = (status, code, extra = {}) => send(status, { error: code, ...extra });
 
@@ -61,6 +74,17 @@ export async function startMock() {
       } catch {
         return err(400, 'invalid_request');
       }
+    }
+    if (key !== undefined) {
+      if (!/^[\x21-\x7e]{1,255}$/.test(key)) return write(400, { error: 'invalid_idempotency_key' });
+      if (state.busyOnce?.test(path)) {
+        state.busyOnce = null;
+        return write(409, { error: 'idempotency_request_in_progress' });
+      }
+      const kept = state.idempotent.get(key);
+      if (kept && kept.hash !== `${path}\n${raw}`) return write(422, { error: 'idempotency_key_reused' });
+      if (kept && state.dropAnswer?.test(path)) return req.socket.destroy();
+      if (kept) return write(kept.status, kept.body, { 'idempotent-replayed': 'true' });
     }
     const base = `http://127.0.0.1:${server.address().port}`;
     const m = (re) => re.exec(path);

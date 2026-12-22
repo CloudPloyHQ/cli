@@ -157,7 +157,7 @@ export async function main(argv, io = {}) {
       return 0;
     }
     const tok = await storedToken(env);
-    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token });
+    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token, retryMs: pollMs });
     const ctx = { api, out, opts, args: parsed.positionals.slice(1), env, cwd, stdin, stderr, pollMs, tokenSource: tok.source };
     const run = {
       login,

@@ -45,6 +45,11 @@ With `--json`, or whenever stdout is not a terminal:
 
 Progress notes and warnings go to stderr.
 
+## Retries
+
+A request that creates or deploys is tried up to three times when the network fails. Each one carries an
+`Idempotency-Key`, so a retry gets the first answer back and never makes a second app or deploy.
+
 ## What gets uploaded
 
 The folder as a gzip tar, built the way CloudPloy checks it: relative paths only, files, folders
