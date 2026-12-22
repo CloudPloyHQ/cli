@@ -50,7 +50,7 @@ test('deployments: the linked app\'s deploys, newest first, with brain\'s fields
 
   const one = await run(['deployments', '--limit', '1'], { cwd: dir, env });
   assert.deepEqual(one.last.deployments.map((d) => d.uuid), [third.last.deployment.uuid]);
-  assert.equal(mock.state.requests.at(-1).query, 'limit=1');
+  assert.equal(mock.state.requests.at(-1).path, `/v1/apps/${uuid}/deployments`);
 
   const byApp = await run(['deployments', '--app', uuid, '-n', '2'], { cwd: await tree({ 'a.txt': 'a' }), env });
   assert.equal(byApp.last.deployments.length, 2);

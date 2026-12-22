@@ -26,7 +26,8 @@ export async function startMock() {
     const raw = Buffer.concat(chunks);
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
-    state.requests.push({ method: req.method, path, query: url.searchParams.toString(), headers: req.headers });    const send = (status, body, headers = {}) => {
+    state.requests.push({ method: req.method, path, headers: req.headers });
+    const send = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
