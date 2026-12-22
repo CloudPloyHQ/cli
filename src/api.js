@@ -113,6 +113,14 @@ export class Api {
   setEnv(uuid, variables, remove = []) {
     return this.request('PATCH', `/v1/apps/${enc(uuid)}/env`, { variables, remove });
   }
+
+  async databases() {
+    return (await this.get('/v1/databases')).data ?? [];
+  }
+
+  linkDatabase(id, body) {
+    return this.request('POST', `/v1/databases/${enc(id)}/links`, body);
+  }
 }
 
 function enc(s) {

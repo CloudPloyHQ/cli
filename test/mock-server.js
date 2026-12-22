@@ -11,6 +11,8 @@ export async function startMock() {
     apps: new Map(),
     uploads: new Map(),
     deployments: new Map(),
+    databases: new Map(),
+    linkBodies: [],
     lastUpload: new Map(),
     env: new Map(),
     requests: [],
@@ -224,6 +226,20 @@ export async function startMock() {
         for (const k of body.remove ?? []) if (env.delete(k)) out.removed.push(k);
         return send(200, out);
       }
+    }
+    if (req.method === 'GET' && path === '/v1/databases') return send(200, { data: [...state.databases.values()] });
+    if ((p = m(/^\/v1\/databases\/([^/]+)\/links$/)) && req.method === 'POST') {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      state.linkBodies.push(body);
+      const app = state.apps.get(body.app);
+      if (!app) return err(404, 'app_not_found');
+      if (d.links.some((l) => l.app_uuid === body.app)) return err(409, 'already_linked');
+      const name = body.var_name ?? (d.kind === 'redis' ? 'REDIS_URL' : 'DATABASE_URL');
+      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) return err(422, 'invalid_var_name');
+      if (d.server_id !== app.server_id) return err(422, 'different_server');
+      d.links.push({ app_uuid: body.app, app_name: app.name, var_name: name });
+      return send(200, { database: d, next: 'Deploy the app to apply.' });
     }
     return err(404, 'not_found');
   });

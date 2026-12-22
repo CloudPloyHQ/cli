@@ -43,6 +43,8 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
 
+Databases: `GET /v1/databases` (`{data}`, no paging) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
+
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
 at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.

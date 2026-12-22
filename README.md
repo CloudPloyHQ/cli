@@ -27,6 +27,8 @@ Node.js 20 or newer.
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
+| `cloudploy db ls` | The team's databases: name, engine, state, where each runs and its id. Needs no linked folder. |
+| `cloudploy db link <database> [--var NAME]` | Links the app to a database, by id or name. The next deploy gets the connection URL in `DATABASE_URL` (`REDIS_URL` for Redis), or in `--var NAME`, and joins the database's network. Run `cloudploy redeploy` to apply. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
 | `cloudploy env unset KEY...` | Removes variables. |
