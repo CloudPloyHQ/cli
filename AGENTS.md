@@ -35,13 +35,20 @@ Against a real brain: `CLOUDPLOY_API=http://127.0.0.1:<port> CLOUDPLOY_TOKEN=cp_
 ## API contract
 
 The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET/POST /v1/apps`,
+`POST /v1/apps/{uuid}/restart`, `/stop` and `/start` (no body; 202 with `status`),
 `GET /v1/apps/{uuid}`, `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
 to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
 `host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without
 one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
-`GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
+`GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Every `POST` carries an `Idempotency-Key` (one per operation, kept across its retries after a
+network error or `idempotency_request_in_progress`; three tries). Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
+Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless
+`autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone).
+
+Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
+(200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
 
 Databases: `GET /v1/databases` (`{data}`, no paging) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
 
