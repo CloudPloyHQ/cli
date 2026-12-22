@@ -31,6 +31,10 @@ Node.js 20 or newer.
 | `cloudploy start` | Starts a stopped app. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
+| `cloudploy domains ls` | The app's custom domains, their state and the DNS records still to create. |
+| `cloudploy domains add <domain> [--primary]` | Adds a custom domain and prints the DNS records to create for it. With a Cloudflare connection CloudPloy creates the record itself. |
+| `cloudploy domains verify <domain>` | Checks the domain's DNS now. Exits 1 with `domain_not_verified` until it passes. |
+| `cloudploy domains rm <domain>` | Removes a custom domain. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
 | `cloudploy env unset KEY...` | Removes variables. |

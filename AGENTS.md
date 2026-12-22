@@ -45,6 +45,9 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 network error or `idempotency_request_in_progress`; three tries). Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
 
+Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
+(200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
+
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
 at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.
