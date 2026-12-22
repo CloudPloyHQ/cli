@@ -491,6 +491,41 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
   return api.deployment(depUuid);
 }
 
+async function db(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [sub, want, ...rest] = args;
+  const lists = sub === 'ls' || sub === 'list';
+  if (!lists && sub !== 'link') throw new UsageError('Use `cloudploy db ls` or `cloudploy db link <database>`.');
+  if (lists ? want !== undefined || opts.var !== undefined : !want || rest.length) {
+    throw new UsageError(lists ? '`cloudploy db ls` takes no argument.' : '`cloudploy db link` takes one database: its id or name.');
+  }
+  if (lists) {
+    const all = await api.databases();
+    out.result(
+      { databases: all },
+      all.length
+        ? columns(all.map((d) => [d.name, `${d.kind} ${d.version}`, d.status, d.server_name ?? '', d.public_id]))
+        : 'No databases. Create one in the CloudPloy console.',
+    );
+    return;
+  }
+  const { app } = await linkedApp(ctx);
+  const w = want.toLowerCase();
+  const all = await api.databases();
+  const found = all.filter((d) => d.public_id === w);
+  if (!found.length) found.push(...all.filter((d) => d.name.toLowerCase() === w));
+  if (!found.length) throw new CliError('not_found', `No database "${want}" on this team. \`cloudploy db ls\` lists them.`);
+  if (found.length > 1) {
+    throw new CliError('ambiguous_database', `${found.length} databases are named "${want}". Pass the id: ${found.map((d) => d.public_id).join(', ')}.`);
+  }
+  const { database } = await api.linkDatabase(found[0].public_id, opts.var ? { app, var_name: opts.var } : { app });
+  const varName = database.links.find((l) => l.app_uuid === app)?.var_name ?? null;
+  out.result(
+    { app, database, var_name: varName, next: 'Run `cloudploy redeploy` to apply: the next deploy adds the variables and joins the database\'s network.' },
+    `Linked the app to ${database.name} (${database.kind}); its URL comes in ${varName}. Run \`cloudploy redeploy\` to apply.`,
+  );
+}
+
 async function logs(ctx) {
   const { api, out, opts, pollMs } = ctx;
   const { app } = await linkedApp(ctx);
@@ -602,41 +637,6 @@ async function open(ctx) {
   }
   if (!out.json) launch(url);
   out.result({ url, opened: !out.json }, url);
-}
-
-async function db(ctx) {
-  const { api, out, opts, args } = ctx;
-  const [sub, want, ...rest] = args;
-  const lists = sub === 'ls' || sub === 'list';
-  if (!lists && sub !== 'link') throw new UsageError('Use `cloudploy db ls` or `cloudploy db link <database>`.');
-  if (lists ? want !== undefined || opts.var !== undefined : !want || rest.length) {
-    throw new UsageError(lists ? '`cloudploy db ls` takes no argument.' : '`cloudploy db link` takes one database: its id or name.');
-  }
-  if (lists) {
-    const all = await api.databases();
-    out.result(
-      { databases: all },
-      all.length
-        ? columns(all.map((d) => [d.name, `${d.kind} ${d.version}`, d.status, d.server_name ?? '', d.public_id]))
-        : 'No databases. Create one in the CloudPloy console.',
-    );
-    return;
-  }
-  const { app } = await linkedApp(ctx);
-  const w = want.toLowerCase();
-  const all = await api.databases();
-  const found = all.filter((d) => d.public_id === w);
-  if (!found.length) found.push(...all.filter((d) => d.name.toLowerCase() === w));
-  if (!found.length) throw new CliError('not_found', `No database "${want}" on this team. \`cloudploy db ls\` lists them.`);
-  if (found.length > 1) {
-    throw new CliError('ambiguous_database', `${found.length} databases are named "${want}". Pass the id: ${found.map((d) => d.public_id).join(', ')}.`);
-  }
-  const { database } = await api.linkDatabase(found[0].public_id, opts.var ? { app, var_name: opts.var } : { app });
-  const varName = database.links.find((l) => l.app_uuid === app)?.var_name ?? null;
-  out.result(
-    { app, database, var_name: varName, next: 'Run `cloudploy redeploy` to apply: the next deploy adds the variables and joins the database\'s network.' },
-    `Linked the app to ${database.name} (${database.kind}); its URL comes in ${varName}. Run \`cloudploy redeploy\` to apply.`,
-  );
 }
 
 async function envCmd(ctx) {
