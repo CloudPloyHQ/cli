@@ -20,31 +20,60 @@ Node.js 20 or newer.
 | `cloudploy login` | Stores an API token in `~/.config/cloudploy/config.json` (mode 0600) after checking it. Reads the token from stdin when piped: `printf %s "$TOKEN" \| cloudploy login`. |
 | `cloudploy logout` | Forgets the stored token. |
 | `cloudploy whoami` | The token's user and team. |
+| `cloudploy apps` | Lists the team's apps: name, state, where each runs, address and uuid. Needs no linked folder. |
 | `cloudploy link [app]` | Links the folder to an app (uuid or name) in `.cloudploy.json`; on a terminal it lists the team's apps. |
-| `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [--detach] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
+| `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [-d, --detach] [--timeout s] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
 | `cloudploy up --image <ref> [--port n]` | Runs a public registry image (`nginx:1.27`, `ghcr.io/owner/app:v2`) instead of uploading: creates and links an image app on first use (named after the image, port 80 by default); in a linked image app folder it switches to the new image. Nothing is uploaded. |
-| `cloudploy redeploy [--detach]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
+| `cloudploy redeploy [-d, --detach] [--timeout s]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
+| `cloudploy restart` | Restarts the app's running copies. |
+| `cloudploy stop` | Stops the app. It keeps its data and settings, and its addresses answer 503 until it is started. |
+| `cloudploy start` | Starts a stopped app. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy deployments [-n <count>]` | The app's deploys, newest first: time, state, kind, uuid and message (20 by default, at most 100). |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
+| `cloudploy domains ls` | The app's custom domains, their state and the DNS records still to create. |
+| `cloudploy domains add <domain> [--primary]` | Adds a custom domain and prints the DNS records to create for it. With a Cloudflare connection CloudPloy creates the record itself. |
+| `cloudploy domains verify <domain>` | Checks the domain's DNS now. Exits 1 with `domain_not_verified` until it passes. |
+| `cloudploy domains rm <domain>` | Removes a custom domain. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
 | `cloudploy env unset KEY...` | Removes variables. |
+| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large, `--autoscale 1-3` runs between two counts, and `--sleep` stops an idle app until its next request. Fixed copies turn autoscaling off. |
 
 Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
-`CLOUDPLOY_TOKEN` overrides the stored token.
+`cloudploy --help`, or `--help` after a command, prints the usage. `env ls` and `env rm` are short for
+`env list` and `env unset`.
+
+| Variable | What it sets |
+|---|---|
+| `CLOUDPLOY_TOKEN` | An API token; overrides the stored one. |
+| `CLOUDPLOY_API` | API base URL, same as `--api`. |
+| `CLOUDPLOY_CONFIG_DIR` | Folder for `config.json` (default `~/.config/cloudploy`). |
+| `CLOUDPLOY_WEB` | The console's address in the links the CLI prints (default `https://cloudploy.com`). |
+
+## Agents and CI
+
+`up` and `redeploy` follow the deploy log until the deploy ends, however long that takes. In a
+script, use `--detach` and then poll `cloudploy status` until `latest_deployment.status` is `success`,
+`failed` or `cancelled`. Or pass `--timeout <seconds>`: when the deploy outlasts it the command exits 1
+with `deploy_timeout` and the deployment's uuid. The deploy keeps running.
 
 ## JSON output
 
 With `--json`, or whenever stdout is not a terminal:
 
-- each command prints one result object: `{"ok": true, ...}`;
+- each command prints one result object: `{"ok": true, ...}`; `--help` prints `{"ok": true, "help": "..."}`;
 - log lines come first, one per line: `{"type": "log", "line": "...", ...}`;
 - an error is `{"ok": false, "error": {"code": "spend_cap_reached", "message": "...", "status": 409}}`
   with a non-zero exit (1, or 2 for a usage error). `code` is brain's own error code.
 
 Progress notes and warnings go to stderr.
+
+## Retries
+
+A request that creates or deploys is tried up to three times when the network fails. Each one carries an
+`Idempotency-Key`, so a retry gets the first answer back and never makes a second app or deploy.
 
 ## What gets uploaded
 

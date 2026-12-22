@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream, readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -5,15 +6,30 @@ import https from 'node:https';
 import { CliError, EXPLAIN, fromApi } from './errors.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const RETRY = new Set(['network_error', 'idempotency_request_in_progress']);
 const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
 
 export class Api {
-  constructor({ base, token }) {
+  constructor({ base, token, retryMs = 1000 }) {
     this.base = base;
     this.token = token;
+    this.retryMs = retryMs;
   }
 
   async request(method, path, body) {
+    if (method !== 'POST') return this.send(method, path, body);
+    const key = randomUUID();
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await this.send(method, path, body, key);
+      } catch (e) {
+        if (tries === 3 || !RETRY.has(e.code)) throw e;
+        await new Promise((r) => setTimeout(r, this.retryMs * tries));
+      }
+    }
+  }
+
+  async send(method, path, body, key) {
     if (!this.token) throw new CliError('not_logged_in', EXPLAIN.not_logged_in);
     const headers = {
       Authorization: `Bearer ${this.token}`,
@@ -21,6 +37,7 @@ export class Api {
       'User-Agent': USER_AGENT,
     };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (key) headers['Idempotency-Key'] = key;
     let res;
     try {
       res = await fetch(`${this.base}${path}`, {
@@ -52,8 +69,13 @@ export class Api {
     return this.request('GET', path);
   }
 
-  account() {
-    return this.get('/v1/account');
+  async account() {
+    try {
+      return await this.get('/v1/account');
+    } catch (e) {
+      if (e.code === 'not_found') e.message = EXPLAIN.api_off;
+      throw e;
+    }
   }
 
   async apps() {
@@ -103,6 +125,10 @@ export class Api {
     return this.get(`/v1/apps/${enc(app)}/deployments/${enc(deployment)}/logs?after=${after}&limit=1000`);
   }
 
+  scale(uuid, body) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/scale`, body);
+  }
+
   runtimeLogs(app, { lines, since } = {}) {
     const q = new URLSearchParams();
     if (lines) q.set('lines', String(lines));
@@ -110,8 +136,28 @@ export class Api {
     return this.get(`/v1/apps/${enc(app)}/runtime-logs${q.size ? `?${q}` : ''}`);
   }
 
+  power(uuid, action) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/${action}`);
+  }
+
   envKeys(uuid) {
     return this.get(`/v1/apps/${enc(uuid)}/env`);
+  }
+
+  domains(uuid) {
+    return this.get(`/v1/apps/${enc(uuid)}/domains`);
+  }
+
+  addDomain(uuid, body) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/domains`, body);
+  }
+
+  verifyDomain(uuid, domain) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}/verify`);
+  }
+
+  removeDomain(uuid, domain) {
+    return this.request('DELETE', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}`);
   }
 
   setEnv(uuid, variables, remove = []) {
