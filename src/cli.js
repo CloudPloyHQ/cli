@@ -62,6 +62,8 @@ Commands:
                            503 until it is started.
   start                    Start a stopped app.
   status                   The app's state, address and latest deploy.
+  deployments              The app's deploys, newest first.
+      -n, --limit <n>      How many to show (1 to 100, default 20).
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
   scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
@@ -137,6 +139,7 @@ const COMMANDS = {
   stop: {},
   start: {},
   status: {},
+  deployments: { limit: { type: 'string', short: 'n' } },
   open: { console: { type: 'boolean' } },
   domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
@@ -209,6 +212,7 @@ export async function main(argv, io = {}) {
       stop: (c) => power(c, 'stop'),
       start: (c) => power(c, 'start'),
       status,
+      deployments,
       open,
       domains,
       env: envCmd,
@@ -660,6 +664,21 @@ async function status(ctx) {
       `  url:      ${url ?? '(none yet)'}`,
       `  deploy:   ${latest ? `${latest.status} ${latest.uuid} (${latest.created_at ?? ''})` : 'none yet'}`,
     ],
+  );
+}
+
+async function deployments(ctx) {
+  const { api, out, opts, args } = ctx;
+  if (args.length) throw new UsageError('`cloudploy deployments` takes no argument.');
+  const limit = Number(opts.limit ?? 20);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError('--limit is 1 to 100.');
+  const { app } = await linkedApp(ctx);
+  const list = await api.deployments(app, limit);
+  out.result(
+    { app, deployments: list },
+    list.length
+      ? columns(list.map((d) => [d.created_at ?? '', d.status, d.type, d.uuid, d.commit_message ?? '']))
+      : 'No deployments yet. Run `cloudploy up`.',
   );
 }
 
