@@ -44,6 +44,8 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Every `POST` carries an `Idempotency-Key` (one per operation, kept across its retries after a
 network error or `idempotency_request_in_progress`; three tries). Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
+Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless
+`autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone).
 
 Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
 (200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.

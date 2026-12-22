@@ -64,6 +64,11 @@ Commands:
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
+  scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
+                           copies turn autoscaling off.
+      --size <size>        CloudPloy Cloud: tiny, small, medium or large.
+      --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
+      --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
   env list                 Variable names (values are never shown).
   env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
@@ -135,6 +140,7 @@ const COMMANDS = {
   open: { console: { type: 'boolean' } },
   domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
+  scale: { size: { type: 'string' }, autoscale: { type: 'string' }, sleep: { type: 'string' } },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -196,6 +202,7 @@ export async function main(argv, io = {}) {
       apps,
       link,
       up,
+      scale,
       redeploy,
       logs,
       restart: (c) => power(c, 'restart'),
@@ -667,6 +674,52 @@ function launch(url) {
   } catch {
     return false;
   }
+}
+
+const SIZES = ['tiny', 'small', 'medium', 'large'];
+
+async function scale(ctx) {
+  const { api, out, opts, args } = ctx;
+  const body = {};
+  if (args.length > 1) throw new UsageError('`cloudploy scale` takes one number of copies.');
+  if (args.length) {
+    body.replicas = Number(args[0]);
+    if (!Number.isInteger(body.replicas) || body.replicas < 1 || body.replicas > 10) throw new UsageError('Copies are a whole number from 1 to 10.');
+  }
+  if (opts.size !== undefined) {
+    if (!SIZES.includes(opts.size)) throw new UsageError(`--size is ${SIZES.join(', ')}.`);
+    body.size = opts.size;
+  }
+  if (opts.autoscale !== undefined) {
+    const [, min, max] = /^([1-3])-([1-3])$/.exec(opts.autoscale) ?? [];
+    if (!min || Number(min) > Number(max)) throw new UsageError('--autoscale takes <min>-<max> with 1 <= min <= max <= 3, such as 1-3.');
+    body.autoscale = { min: Number(min), max: Number(max) };
+  }
+  if (opts.sleep !== undefined) {
+    if (opts.sleep !== 'on' && opts.sleep !== 'off') throw new UsageError('--sleep takes on or off.');
+    body.sleep_when_idle = opts.sleep === 'on';
+  }
+  if (!Object.keys(body).length) throw new UsageError('Say what to change: `cloudploy scale <copies>`, --size, --autoscale or --sleep.');
+  const { app } = await linkedApp(ctx);
+  if (body.size && body.replicas === undefined && !body.autoscale) {
+    body.replicas = (await api.app(app)).scale.replicas;
+  }
+  let r;
+  try {
+    r = await api.scale(app, body);
+  } catch (e) {
+    if (e.code === 'plan_limit' && e.details?.limit !== undefined) {
+      e.message = `The team's plan allows ${e.details.limit} copies of an app. Ask for fewer, or change the plan in the console.`;
+    }
+    throw e;
+  }
+  const { app_uuid: _uuid, ...rest } = r;
+  out.result(
+    { app, ...rest },
+    r.status === 'saved'
+      ? `Saved. The app ${r.sleep_when_idle ? 'sleeps when idle and starts on the next request' : 'stays awake when idle'}.`
+      : `Scaling to ${r.replicas} cop${r.replicas === 1 ? 'y' : 'ies'}${r.size ? ` at size ${r.size}` : ''}${r.autoscale ? `, autoscaling from ${r.autoscale.min} to ${r.autoscale.max}` : ''}. Check it with \`cloudploy status\`.`,
+  );
 }
 
 async function open(ctx) {
