@@ -19,7 +19,7 @@ import {
   writeLink,
 } from './config.js';
 import { CliError, UsageError, EXPLAIN } from './errors.js';
-import { Output } from './output.js';
+import { Output, columns } from './output.js';
 import { collect, mb, pack } from './pack.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -53,6 +53,8 @@ Commands:
       -f, --follow         Keep printing new lines.
       -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
   status                   The app's state, address and latest deploy.
+  deployments              The app's deploys, newest first.
+      -n, --limit <n>      How many to show (1 to 100, default 20).
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
   env list                 Variable names (values are never shown).
@@ -104,6 +106,7 @@ const COMMANDS = {
     lines: { type: 'string', short: 'n' },
   },
   status: {},
+  deployments: { limit: { type: 'string', short: 'n' } },
   open: { console: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
 };
@@ -168,6 +171,7 @@ export async function main(argv, io = {}) {
       redeploy,
       logs,
       status,
+      deployments,
       open,
       env: envCmd,
     }[cmd];
@@ -566,6 +570,21 @@ async function status(ctx) {
       `  url:      ${url ?? '(none yet)'}`,
       `  deploy:   ${latest ? `${latest.status} ${latest.uuid} (${latest.created_at ?? ''})` : 'none yet'}`,
     ],
+  );
+}
+
+async function deployments(ctx) {
+  const { api, out, opts, args } = ctx;
+  if (args.length) throw new UsageError('`cloudploy deployments` takes no argument.');
+  const limit = Number(opts.limit ?? 20);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError('--limit is 1 to 100.');
+  const { app } = await linkedApp(ctx);
+  const list = await api.deployments(app, limit);
+  out.result(
+    { app, deployments: list },
+    list.length
+      ? columns(list.map((d) => [d.created_at ?? '', d.status, d.type, d.uuid, d.commit_message ?? '']))
+      : 'No deployments yet. Run `cloudploy up`.',
   );
 }
 

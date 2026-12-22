@@ -26,6 +26,7 @@ Node.js 20 or newer.
 | `cloudploy redeploy [--detach]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
 | `cloudploy status` | State, address and latest deploy. |
+| `cloudploy deployments [-n <count>]` | The app's deploys, newest first: time, state, kind, uuid and message (20 by default, at most 100). |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |

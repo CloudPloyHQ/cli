@@ -86,9 +86,13 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(uuid)}/deploy`, body);
   }
 
+  async deployments(uuid, limit) {
+    const page = await this.get(`/v1/apps/${enc(uuid)}/deployments?limit=${limit}`);
+    return page.data ?? [];
+  }
+
   async latestDeployment(uuid) {
-    const page = await this.get(`/v1/apps/${enc(uuid)}/deployments?limit=1`);
-    return page.data?.[0] ?? null;
+    return (await this.deployments(uuid, 1))[0] ?? null;
   }
 
   deployment(uuid) {

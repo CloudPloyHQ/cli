@@ -26,8 +26,7 @@ export async function startMock() {
     const raw = Buffer.concat(chunks);
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
-    state.requests.push({ method: req.method, path, headers: req.headers });
-    const send = (status, body, headers = {}) => {
+    state.requests.push({ method: req.method, path, query: url.searchParams.toString(), headers: req.headers });    const send = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
@@ -173,6 +172,7 @@ export async function startMock() {
       return send(202, pub(dep));
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/deployments$/)) && req.method === 'GET') {
+      if (!state.apps.has(p[1])) return err(404, 'not_found');
       const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]).reverse();
       return send(200, { data: deps.slice(0, Number(url.searchParams.get('limit') ?? 50)).map(pub), next_cursor: null });
     }
