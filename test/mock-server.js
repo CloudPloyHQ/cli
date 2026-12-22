@@ -9,6 +9,7 @@ export const TOKEN = 'cp_test_0123456789abcdef';
 export async function startMock() {
   const state = {
     apps: new Map(),
+    pageSize: 100,
     uploads: new Map(),
     deployments: new Map(),
     lastUpload: new Map(),
@@ -18,7 +19,6 @@ export async function startMock() {
     uploadError: null,
     failNext: false,
     uploadsOff: false,
-    pageSize: 100,
   };
 
   const server = http.createServer(async (req, res) => {
