@@ -18,6 +18,7 @@ export async function startMock() {
     uploadError: null,
     failNext: false,
     uploadsOff: false,
+    pageSize: 100,
   };
 
   const server = http.createServer(async (req, res) => {
@@ -68,7 +69,10 @@ export async function startMock() {
       return send(200, { user: { name: 'Test', email: 'test@example.com' }, team: { id: 'tm_1', name: 'Test team', slug: 'test-team' } });
     }
     if (req.method === 'GET' && path === '/v1/apps') {
-      return send(200, { data: [...state.apps.values()], next_cursor: null });
+      const all = [...state.apps.values()];
+      const from = Number(url.searchParams.get('cursor') ?? 0);
+      const to = from + Math.min(state.pageSize, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: all.slice(from, to), next_cursor: to < all.length ? String(to) : null });
     }
     if (req.method === 'POST' && path === '/v1/apps') {
       if (body.git_repository) return err(422, 'invalid_repository');
@@ -86,6 +90,8 @@ export async function startMock() {
         domain: null,
         url: null,
         server_id: body.target === 'server' ? body.server_id : null,
+        target: body.target === 'server' ? 'server' : 'cloud',
+        last_deployed_at: null,
         git_repository: null,
         git_branch: null,
         image: body.image ?? null,
