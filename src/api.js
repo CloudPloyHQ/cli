@@ -128,6 +128,10 @@ export class Api {
     return this.get(`/v1/apps/${enc(app)}/runtime-logs${q.size ? `?${q}` : ''}`);
   }
 
+  power(uuid, action) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/${action}`);
+  }
+
   envKeys(uuid) {
     return this.get(`/v1/apps/${enc(uuid)}/env`);
   }

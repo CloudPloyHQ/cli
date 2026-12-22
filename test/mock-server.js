@@ -232,6 +232,21 @@ export async function startMock() {
       if (!dep) return err(404, 'not_found');
       return send(200, pub(dep));
     }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/(restart|stop|start)$/)) && req.method === 'POST') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]);
+      if (p[2] === 'start') {
+        if (app.status !== 'stopped') return err(409, 'not_stopped');
+        app.status = 'running';
+        return send(202, { app_uuid: p[1], status: 'starting' });
+      }
+      if (app.status === 'stopped') return err(409, p[2] === 'stop' ? 'already_stopped' : 'app_stopped');
+      if (!deps.length) return err(409, 'not_deployed');
+      if (deps.some((d) => d.status === 'queued')) return err(409, 'deploy_in_progress');
+      app.status = p[2] === 'stop' ? 'stopped' : 'maintenance';
+      return send(202, { app_uuid: p[1], status: p[2] === 'stop' ? 'stopping' : 'restarting' });
+    }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs$/)) && req.method === 'GET') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
       return send(200, { running: true, lines: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }] });
