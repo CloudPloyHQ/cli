@@ -36,6 +36,8 @@ Node.js 20 or newer.
 | `cloudploy domains add <domain> [--primary]` | Adds a custom domain and prints the DNS records to create for it. With a Cloudflare connection CloudPloy creates the record itself. |
 | `cloudploy domains verify <domain>` | Checks the domain's DNS now. Exits 1 with `domain_not_verified` until it passes. |
 | `cloudploy domains rm <domain>` | Removes a custom domain. |
+| `cloudploy db ls` | The team's databases: name, engine, state, where each runs and its id. Needs no linked folder. |
+| `cloudploy db link <database> [--var NAME]` | Links the app to a database, by id or name. The next deploy gets the connection URL in `DATABASE_URL` (`REDIS_URL` for Redis), or in `--var NAME`, and joins the database's network. Run `cloudploy redeploy` to apply. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
 | `cloudploy env unset KEY...` | Removes variables. |

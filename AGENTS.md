@@ -50,6 +50,8 @@ Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, 
 Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
 (200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
 
+Databases: `GET /v1/databases` (`{data}`, no paging) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
+
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
 at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.

@@ -86,6 +86,11 @@ Commands:
   domains verify <domain>  Check the domain's DNS now. Exits 1 until it is verified.
   domains rm <domain>      Remove a custom domain.
 
+  db ls                    The team's databases.
+  db link <database>       Link the app to a database (its id or name). The next deploy gets
+                           the connection URL in DATABASE_URL, or REDIS_URL for Redis.
+      --var <NAME>         Put the URL in this variable instead.
+
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
                            per result, log lines as NDJSON ({"type":"log",...}).
@@ -115,6 +120,7 @@ const GLOBAL = {
 const COMMANDS = {
   login: {},
   logout: {},
+  db: { var: { type: 'string' } },
   whoami: {},
   apps: {},
   link: {},
@@ -201,6 +207,7 @@ export async function main(argv, io = {}) {
     const run = {
       login,
       logout,
+      db,
       whoami,
       apps,
       link,
@@ -567,6 +574,41 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
     await sleep(pollMs);
   }
   return api.deployment(depUuid);
+}
+
+async function db(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [sub, want, ...rest] = args;
+  const lists = sub === 'ls' || sub === 'list';
+  if (!lists && sub !== 'link') throw new UsageError('Use `cloudploy db ls` or `cloudploy db link <database>`.');
+  if (lists ? want !== undefined || opts.var !== undefined : !want || rest.length) {
+    throw new UsageError(lists ? '`cloudploy db ls` takes no argument.' : '`cloudploy db link` takes one database: its id or name.');
+  }
+  if (lists) {
+    const all = await api.databases();
+    out.result(
+      { databases: all },
+      all.length
+        ? columns(all.map((d) => [d.name, `${d.kind} ${d.version}`, d.status, d.server_name ?? '', d.public_id]))
+        : 'No databases. Create one in the CloudPloy console.',
+    );
+    return;
+  }
+  const { app } = await linkedApp(ctx);
+  const w = want.toLowerCase();
+  const all = await api.databases();
+  const found = all.filter((d) => d.public_id === w);
+  if (!found.length) found.push(...all.filter((d) => d.name.toLowerCase() === w));
+  if (!found.length) throw new CliError('not_found', `No database "${want}" on this team. \`cloudploy db ls\` lists them.`);
+  if (found.length > 1) {
+    throw new CliError('ambiguous_database', `${found.length} databases are named "${want}". Pass the id: ${found.map((d) => d.public_id).join(', ')}.`);
+  }
+  const { database } = await api.linkDatabase(found[0].public_id, opts.var ? { app, var_name: opts.var } : { app });
+  const varName = database.links.find((l) => l.app_uuid === app)?.var_name ?? null;
+  out.result(
+    { app, database, var_name: varName, next: 'Run `cloudploy redeploy` to apply: the next deploy adds the variables and joins the database\'s network.' },
+    `Linked the app to ${database.name} (${database.kind}); its URL comes in ${varName}. Run \`cloudploy redeploy\` to apply.`,
+  );
 }
 
 async function logs(ctx) {
