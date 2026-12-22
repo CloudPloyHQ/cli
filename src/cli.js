@@ -47,6 +47,10 @@ Commands:
       --image <ref>        Run a public registry image (nginx:1.27, ghcr.io/o/app:v2) instead
                            of uploading the folder; a linked image app switches to it.
       --port <n>           With --image on a new app: the port it listens on (default 80).
+  rollback                 Go back to the release that ran before the last deploy; nothing is
+                           built or uploaded. Streams the log; exits 1 if it fails. For an app
+                           whose first deploy failed, removes what that deploy left behind.
+      -d, --detach         Return once the rollback is queued; do not stream the log.
   redeploy                 Deploy the linked app again with nothing uploaded: its Git branch, or
                            for an app without one its last uploaded folder (kept 7 days), with
                            the current variables. Streams the deploy log; exits 1 if it fails.
@@ -124,6 +128,7 @@ const COMMANDS = {
   whoami: {},
   apps: {},
   link: {},
+  rollback: { detach: { type: 'boolean', short: 'd' } },
   up: {
     cloud: { type: 'boolean' },
     server: { type: 'string' },
@@ -214,6 +219,7 @@ export async function main(argv, io = {}) {
       up,
       scale,
       redeploy,
+      rollback,
       logs,
       restart: (c) => power(c, 'restart'),
       stop: (c) => power(c, 'stop'),
@@ -524,6 +530,24 @@ async function finishDeploy(ctx, app, deployment, base) {
   const url = appUrl(view);
   out.result(result, `Deployed ${view.name}${url ? `: ${url}` : '.'}`);
   return 0;
+}
+
+async function rollback(ctx) {
+  const { api, out, args, env } = ctx;
+  if (args.length) throw new UsageError('`cloudploy rollback` takes no argument; it goes back one release. Run it in a linked folder, or pass --app.');
+  const link = await linkedApp(ctx);
+  const app = await api.app(link.app);
+  const r = await api.rollback(app.uuid);
+  const base = { app: brief(app), rollback: true, console_url: consoleUrl(env, link.team, app.uuid) };
+  if (!r.deployment) {
+    out.result(
+      { ...base, status: r.status, deployment: null },
+      `Rolling back ${app.name}: CloudPloy is removing what its failed first deploy left behind. Check it with \`cloudploy status\`.`,
+    );
+    return 0;
+  }
+  out.info(`Rolling back ${app.name} (deployment ${r.deployment})`);
+  return finishDeploy(ctx, app, await api.deployment(r.deployment), base);
 }
 
 async function redeploy(ctx) {

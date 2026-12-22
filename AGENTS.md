@@ -40,6 +40,7 @@ The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET
 to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
 `host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without
 one its last deployed upload of the past 7 days, else `upload_required`),
+`POST /v1/apps/{uuid}/rollback` (no body; `deployment` in the answer is the rollback deployment to follow, absent for an app whose first deploy failed),
 `GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Every `POST` carries an `Idempotency-Key` (one per operation, kept across its retries after a
 network error or `idempotency_request_in_progress`; three tries). Error bodies are
