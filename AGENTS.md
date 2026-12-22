@@ -42,7 +42,6 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 `GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
 `GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
-
 Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless
 `autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone).
 

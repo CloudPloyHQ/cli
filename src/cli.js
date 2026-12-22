@@ -55,6 +55,11 @@ Commands:
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
+  scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
+                           copies turn autoscaling off.
+      --size <size>        CloudPloy Cloud: tiny, small, medium or large.
+      --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
+      --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
   env list                 Variable names (values are never shown).
   env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
@@ -62,12 +67,6 @@ Commands:
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
   env unset KEY...         Remove variables.
-
-  scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
-                           copies turn autoscaling off.
-      --size <size>        CloudPloy Cloud: tiny, small, medium or large.
-      --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
-      --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -577,6 +576,19 @@ async function status(ctx) {
   );
 }
 
+function launch(url) {
+  const [cmd, argv] =
+    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
+  try {
+    const child = spawn(cmd, argv, { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const SIZES = ['tiny', 'small', 'medium', 'large'];
 
 async function scale(ctx) {
@@ -621,19 +633,6 @@ async function scale(ctx) {
       ? `Saved. The app ${r.sleep_when_idle ? 'sleeps when idle and starts on the next request' : 'stays awake when idle'}.`
       : `Scaling to ${r.replicas} cop${r.replicas === 1 ? 'y' : 'ies'}${r.size ? ` at size ${r.size}` : ''}${r.autoscale ? `, autoscaling from ${r.autoscale.min} to ${r.autoscale.max}` : ''}. Check it with \`cloudploy status\`.`,
   );
-}
-
-function launch(url) {
-  const [cmd, argv] =
-    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
-  try {
-    const child = spawn(cmd, argv, { stdio: 'ignore', detached: true });
-    child.on('error', () => {});
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function open(ctx) {
