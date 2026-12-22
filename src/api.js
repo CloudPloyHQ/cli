@@ -110,6 +110,22 @@ export class Api {
     return this.get(`/v1/apps/${enc(uuid)}/env`);
   }
 
+  domains(uuid) {
+    return this.get(`/v1/apps/${enc(uuid)}/domains`);
+  }
+
+  addDomain(uuid, body) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/domains`, body);
+  }
+
+  verifyDomain(uuid, domain) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}/verify`);
+  }
+
+  removeDomain(uuid, domain) {
+    return this.request('DELETE', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}`);
+  }
+
   setEnv(uuid, variables, remove = []) {
     return this.request('PATCH', `/v1/apps/${enc(uuid)}/env`, { variables, remove });
   }

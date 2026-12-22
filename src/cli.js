@@ -63,6 +63,12 @@ Commands:
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
   env unset KEY...         Remove variables.
 
+  domains ls               The app's custom domains, their state and the DNS records to create.
+  domains add <domain>     Add a custom domain and print the DNS records to create for it
+                           (--primary: make it the primary domain once verified).
+  domains verify <domain>  Check the domain's DNS now. Exits 1 until it is verified.
+  domains rm <domain>      Remove a custom domain.
+
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
                            per result, log lines as NDJSON ({"type":"log",...}).
@@ -105,6 +111,7 @@ const COMMANDS = {
   },
   status: {},
   open: { console: { type: 'boolean' } },
+  domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
 };
 
@@ -169,6 +176,7 @@ export async function main(argv, io = {}) {
       logs,
       status,
       open,
+      domains,
       env: envCmd,
     }[cmd];
     return (await run(ctx)) ?? 0;
@@ -595,6 +603,69 @@ async function open(ctx) {
   }
   if (!out.json) launch(url);
   out.result({ url, opened: !out.json }, url);
+}
+
+function dnsLines(records, txt) {
+  return [
+    ...records.map((r) => `  ${r.type}  ${r.name}  ${r.value}`),
+    ...(records.length > 1 ? ['  (create one of these two, not both)'] : []),
+    ...(txt ? [`  TXT  ${txt.name}  ${txt.value}`] : []),
+  ];
+}
+
+async function domains(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [sub, domain, ...rest] = args;
+  const lists = sub === 'ls' || sub === 'list';
+  const removes = sub === 'rm' || sub === 'remove';
+  if (!lists && !removes && sub !== 'add' && sub !== 'verify') {
+    throw new UsageError('Use `cloudploy domains ls`, `domains add <domain>`, `domains verify <domain>` or `domains rm <domain>`.');
+  }
+  if (lists ? domain !== undefined : !domain || rest.length) {
+    throw new UsageError(lists ? '`cloudploy domains ls` takes no argument.' : `\`cloudploy domains ${sub}\` takes one domain.`);
+  }
+  if (opts.primary && sub !== 'add') throw new UsageError('--primary applies only to `cloudploy domains add`.');
+  const { app } = await linkedApp(ctx);
+  if (lists) {
+    const list = await api.domains(app);
+    out.result(
+      { app, ...list },
+      list.domains.length
+        ? list.domains.flatMap((d) => [
+            [d.domain, d.status, d.is_primary && 'primary', d.ssl_enabled && 'ssl'].filter(Boolean).join('  '),
+            ...dnsLines(list.instructions.find((i) => i.domain === d.domain)?.records ?? [], d.txt_record),
+          ])
+        : 'No custom domains. Add one with `cloudploy domains add <domain>`.',
+    );
+    return;
+  }
+  if (sub === 'add') {
+    const r = await api.addDomain(app, opts.primary ? { domain, is_primary: true } : { domain });
+    const name = r.domain.domain;
+    const next =
+      r.domain.status === 'active'
+        ? 'The domain is already active on this app.'
+        : r.records.length || r.domain.txt_record
+          ? `Create the DNS records at the domain's DNS provider, then run \`cloudploy domains verify ${name}\`.`
+          : 'CloudPloy created the DNS record in the team\'s Cloudflare. Check `cloudploy domains ls` in a minute or two.';
+    out.result({ app, ...r, next }, [`Added ${name} (${r.domain.status}).`, ...dnsLines(r.records, r.domain.txt_record), next]);
+    return;
+  }
+  if (sub === 'verify') {
+    const r = await api.verifyDomain(app, domain);
+    if (r.status !== 'verified') {
+      throw new CliError(
+        'domain_not_verified',
+        `${r.message} Fix the DNS records, wait a few minutes, then run \`cloudploy domains verify ${r.domain}\` again.`,
+        { details: r },
+      );
+    }
+    const next = `${r.domain} is verified. CloudPloy routes it and orders its certificate in a few minutes. Check \`cloudploy domains ls\`.`;
+    out.result({ app, ...r, next }, next);
+    return;
+  }
+  const r = await api.removeDomain(app, domain);
+  out.result({ app, ...r }, `Removed ${r.domain}. ${r.message}`);
 }
 
 async function envCmd(ctx) {

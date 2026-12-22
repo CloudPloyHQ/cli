@@ -13,6 +13,9 @@ export async function startMock() {
     deployments: new Map(),
     lastUpload: new Map(),
     env: new Map(),
+    domains: new Map(),
+    domainBodies: [],
+    dnsOk: false,
     requests: [],
     puts: [],
     uploadError: null,
@@ -202,6 +205,83 @@ export async function startMock() {
     if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs$/)) && req.method === 'GET') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
       return send(200, { running: true, lines: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }] });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify)?)?$/))) {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      const host = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123.cloudploy-apps.link`;
+      const mine = () => [...state.domains.values()].filter((d) => d.app === p[1]);
+      const view = ({ app: _a, ...d }) => ({
+        ...d,
+        ssl_enabled: d.status === 'active',
+        dns_verified: d.status === 'active',
+        error: null,
+        ssl_expires_at: null,
+        cdn: null,
+        ownership: d.status === 'active' ? 'proven' : 'waiting_for_txt',
+        txt_record: d.status === 'active' ? null : { name: `_cloudploy-verify.${d.domain}`, value: 'cloudploy-verify=t1' },
+      });
+      const records = (d) =>
+        d.status === 'active'
+          ? []
+          : d.type === 'root'
+            ? [
+                { type: 'CNAME', name: '@', value: host, description: 'Recommended for most DNS providers.' },
+                { type: 'A', name: '@', value: '203.0.113.7', description: 'For providers without CNAME at the apex.' },
+              ]
+            : [{ type: 'CNAME', name: d.domain.split('.')[0], value: host, description: 'Point the subdomain at the app.' }];
+      if (!p[2] && req.method === 'GET') {
+        return send(200, {
+          domains: mine().map(view),
+          instructions: mine().filter((d) => d.status !== 'active').map((d) => ({ domain: d.domain, records: records(d), in_cloudflare: false })),
+          expected_a_record: '203.0.113.7',
+          expected_cname: host,
+          cloudflare_connected: false,
+          cloudflare_reconnect: false,
+          cloudflare_reconnect_url: null,
+          redirect_default_to_custom: false,
+          busy: false,
+          domain_error: null,
+          can_manage: true,
+        });
+      }
+      if (!p[2] && req.method === 'POST') {
+        state.domainBodies.push(body);
+        const name = String(body.domain ?? '').trim().toLowerCase();
+        if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name)) return err(422, 'invalid_domain');
+        const had = state.domains.get(name);
+        if (had && had.app !== p[1]) return err(422, 'domain_in_use');
+        const d = had ?? { app: p[1], domain: name, status: 'pending', is_primary: Boolean(body.is_primary), type: name.split('.').length > 2 ? 'subdomain' : 'root' };
+        state.domains.set(name, d);
+        return send(had ? 200 : 201, {
+          domain: view(d),
+          cloudflare_dns: null,
+          cloudflare_connect_url: null,
+          records: records(d),
+          next: 'Create both DNS records shown in records, then call verify_domain.',
+        });
+      }
+      const d = state.domains.get(decodeURIComponent(p[2] ?? ''));
+      if (!d || d.app !== p[1]) return err(404, 'domain_not_found');
+      if (p[3] && req.method === 'POST') {
+        if (state.dnsOk) d.status = 'active';
+        return send(200, {
+          domain: d.domain,
+          status: state.dnsOk ? 'verified' : 'failed',
+          message: state.dnsOk ? 'The domain points at the app.' : `No CNAME record for ${d.domain} yet.`,
+          domain_status: d.status,
+          expected_a_record: '203.0.113.7',
+          expected_cname: host,
+          ownership: view(d).ownership,
+          txt_record: view(d).txt_record,
+          next: state.dnsOk ? 'Verified. Call list_domains until ssl_enabled is true.' : 'Not live yet: call verify_domain again in a few minutes.',
+        });
+      }
+      if (!p[3] && req.method === 'DELETE') {
+        if (d.is_primary) return err(422, 'primary_domain');
+        state.domains.delete(d.domain);
+        return send(200, { domain: d.domain, cloudflare_record: 'elsewhere', message: 'Removed.' });
+      }
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/env$/))) {
       const env = state.env.get(p[1]);
