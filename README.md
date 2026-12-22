@@ -32,7 +32,15 @@ Node.js 20 or newer.
 | `cloudploy env unset KEY...` | Removes variables. |
 
 Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
-`CLOUDPLOY_TOKEN` overrides the stored token.
+`cloudploy --help`, or `--help` after a command, prints the usage. `env ls` and `env rm` are short for
+`env list` and `env unset`.
+
+| Variable | What it sets |
+|---|---|
+| `CLOUDPLOY_TOKEN` | An API token; overrides the stored one. |
+| `CLOUDPLOY_API` | API base URL, same as `--api`. |
+| `CLOUDPLOY_CONFIG_DIR` | Folder for `config.json` (default `~/.config/cloudploy`). |
+| `CLOUDPLOY_WEB` | The console's address in the links the CLI prints (default `https://cloudploy.com`). |
 
 ## Agents and CI
 
@@ -45,7 +53,7 @@ with `deploy_timeout` and the deployment's uuid. The deploy keeps running.
 
 With `--json`, or whenever stdout is not a terminal:
 
-- each command prints one result object: `{"ok": true, ...}`;
+- each command prints one result object: `{"ok": true, ...}`; `--help` prints `{"ok": true, "help": "..."}`;
 - log lines come first, one per line: `{"type": "log", "line": "...", ...}`;
 - an error is `{"ok": false, "error": {"code": "spend_cap_reached", "message": "...", "status": 409}}`
   with a non-zero exit (1, or 2 for a usage error). `code` is brain's own error code.
