@@ -27,12 +27,13 @@ Node.js 20 or newer.
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
-| `cloudploy env list` | Variable names and flags; values are never shown. Also `env ls`. |
+| `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
-| `cloudploy env unset KEY...` | Removes variables. Also `env rm`. |
+| `cloudploy env unset KEY...` | Removes variables. |
 
 Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
-`cloudploy --help`, or `--help` after a command, prints the usage.
+`cloudploy --help`, or `--help` after a command, prints the usage. `env ls` and `env rm` are short for
+`env list` and `env unset`.
 
 | Variable | What it sets |
 |---|---|

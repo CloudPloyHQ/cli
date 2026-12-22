@@ -55,13 +55,14 @@ Commands:
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
-  env list                 Variable names; values are never shown (also \`env ls\`).
+  env list                 Variable names (values are never shown).
   env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
                            environment as \${{name.VAR}}, resolved at each deploy; single-quote
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
-  env unset KEY...         Remove variables (also \`env rm\`).
+  env unset KEY...         Remove variables.
+  env ls, env rm           Short for \`env list\` and \`env unset\`.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object

@@ -63,8 +63,7 @@ test('JSON mode: help for an unknown command is a usage error object, exit 2', a
 test('help and README name the env aliases and every environment variable a user may set', async () => {
   const help = (await onTerminal(['--help'])).out;
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
-  assert.match(help, /env list +Variable names.*\(also `env ls`\)/);
-  assert.match(help, /env unset KEY\.\.\. +Remove variables \(also `env rm`\)/);
+  assert.match(help, /\n  env ls, env rm +Short for `env list` and `env unset`\.\n/);
   assert.match(readme, /`env ls`/);
   assert.match(readme, /`env rm`/);
   for (const name of ['CLOUDPLOY_TOKEN', 'CLOUDPLOY_API', 'CLOUDPLOY_CONFIG_DIR', 'CLOUDPLOY_WEB']) {
