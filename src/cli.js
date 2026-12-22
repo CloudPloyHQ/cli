@@ -55,13 +55,13 @@ Commands:
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
-  env list                 Variable names (values are never shown).
+  env list                 Variable names; values are never shown (also \`env ls\`).
   env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
                            environment as \${{name.VAR}}, resolved at each deploy; single-quote
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
-  env unset KEY...         Remove variables.
+  env unset KEY...         Remove variables (also \`env rm\`).
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -70,8 +70,15 @@ Global options:
   --app <uuid>             Use this app instead of the folder's .cloudploy.json.
   -h, --help               This help.   -v, --version   The version.
 
-Environment: CLOUDPLOY_TOKEN overrides the stored token. Files: ~/.config/cloudploy/config.json
-(the token, mode 0600) and .cloudploy.json in a linked folder (app uuid and team, safe to commit).
+Environment:
+  CLOUDPLOY_TOKEN          An API token; overrides the stored one.
+  CLOUDPLOY_API            API base URL (same as --api).
+  CLOUDPLOY_CONFIG_DIR     Folder for config.json (default ~/.config/cloudploy).
+  CLOUDPLOY_WEB            The console's address in the links the CLI prints
+                           (default https://cloudploy.com).
+
+Files: config.json in the config folder (the token, mode 0600) and .cloudploy.json in a linked
+folder (app uuid and team, safe to commit).
 Uploads honour .gitignore (nested ones too) and .cloudployignore, and always leave out .git.`;
 
 const GLOBAL = {
@@ -134,9 +141,10 @@ export async function main(argv, io = {}) {
         out.result({ version: VERSION }, VERSION);
         return 0;
       }
-      if (!cmd || argv.includes('-h') || argv.includes('--help') || cmd === 'help') {
-        stdout.write(`${HELP}\n`);
-        return cmd && cmd !== 'help' ? 2 : 0;
+      const known = !cmd || cmd === 'help';
+      if (known || (!out.json && (argv.includes('-h') || argv.includes('--help')))) {
+        out.result({ help: HELP }, HELP);
+        return known ? 0 : 2;
       }
       throw new UsageError(`Unknown command "${cmd}". Run \`cloudploy --help\`.`);
     }
@@ -153,7 +161,7 @@ export async function main(argv, io = {}) {
     }
     const opts = parsed.values;
     if (opts.help) {
-      stdout.write(`${HELP}\n`);
+      out.result({ help: HELP }, HELP);
       return 0;
     }
     const tok = await storedToken(env);
