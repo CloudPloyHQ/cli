@@ -9,15 +9,26 @@ export const TOKEN = 'cp_test_0123456789abcdef';
 export async function startMock() {
   const state = {
     apps: new Map(),
+    pageSize: 100,
     uploads: new Map(),
     deployments: new Map(),
     lastUpload: new Map(),
     env: new Map(),
+    domains: new Map(),
+    domainBodies: [],
+    dnsOk: false,
     requests: [],
+    idempotent: new Map(),
+    dropAnswer: null,
+    dropForever: false,
+    busyOnce: null,
     puts: [],
+    scaleBodies: [],
     uploadError: null,
     failNext: false,
+    finishAfter: 2,
     uploadsOff: false,
+    apiOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
@@ -27,9 +38,18 @@ export async function startMock() {
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
     state.requests.push({ method: req.method, path, headers: req.headers });
-    const send = (status, body, headers = {}) => {
+    const key = req.method === 'POST' ? req.headers['idempotency-key'] : undefined;
+    const write = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(body === undefined ? '' : JSON.stringify(body));
+    };
+    const send = (status, body, headers = {}) => {
+      if (key && ![401, 405, 429].includes(status) && status < 500) state.idempotent.set(key, { hash: `${path}\n${raw}`, status, body });
+      if (req.method === 'POST' && state.dropAnswer?.test(path)) {
+        if (!state.dropForever) state.dropAnswer = null;
+        return req.socket.destroy();
+      }
+      write(status, body, headers);
     };
     const err = (status, code, extra = {}) => send(status, { error: code, ...extra });
 
@@ -52,6 +72,7 @@ export async function startMock() {
     }
 
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return err(401, 'invalid_token');
+    if (state.apiOff) return err(404, 'not_found');
     let body = {};
     if (raw.length) {
       try {
@@ -59,6 +80,17 @@ export async function startMock() {
       } catch {
         return err(400, 'invalid_request');
       }
+    }
+    if (key !== undefined) {
+      if (!/^[\x21-\x7e]{1,255}$/.test(key)) return write(400, { error: 'invalid_idempotency_key' });
+      if (state.busyOnce?.test(path)) {
+        state.busyOnce = null;
+        return write(409, { error: 'idempotency_request_in_progress' });
+      }
+      const kept = state.idempotent.get(key);
+      if (kept && kept.hash !== `${path}\n${raw}`) return write(422, { error: 'idempotency_key_reused' });
+      if (kept && state.dropAnswer?.test(path)) return req.socket.destroy();
+      if (kept) return write(kept.status, kept.body, { 'idempotent-replayed': 'true' });
     }
     const base = `http://127.0.0.1:${server.address().port}`;
     const m = (re) => re.exec(path);
@@ -68,7 +100,10 @@ export async function startMock() {
       return send(200, { user: { name: 'Test', email: 'test@example.com' }, team: { id: 'tm_1', name: 'Test team', slug: 'test-team' } });
     }
     if (req.method === 'GET' && path === '/v1/apps') {
-      return send(200, { data: [...state.apps.values()], next_cursor: null });
+      const all = [...state.apps.values()];
+      const from = Number(url.searchParams.get('cursor') ?? 0);
+      const to = from + Math.min(state.pageSize, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: all.slice(from, to), next_cursor: to < all.length ? String(to) : null });
     }
     if (req.method === 'POST' && path === '/v1/apps') {
       if (body.git_repository) return err(422, 'invalid_repository');
@@ -86,6 +121,8 @@ export async function startMock() {
         domain: null,
         url: null,
         server_id: body.target === 'server' ? body.server_id : null,
+        target: body.target === 'server' ? 'server' : 'cloud',
+        last_deployed_at: null,
         git_repository: null,
         git_branch: null,
         image: body.image ?? null,
@@ -99,7 +136,7 @@ export async function startMock() {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
       const sub = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123`;
-      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: 1 } });
+      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: app.replicas ?? 1 } });
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/uploads$/)) && req.method === 'POST') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
@@ -204,23 +241,139 @@ export async function startMock() {
         { seq: 1, step: 'fetch', stream: 'info', line: `Folder upload: ${dep.entries.length} entries`, at: '2026-12-09T13:00:01Z' },
         { seq: 2, step: 'build', stream: 'out', line: 'Building image', at: '2026-12-09T13:00:02Z' },
       ];
-      if (dep.polls >= 2) {
+      if (dep.polls >= state.finishAfter) {
         all.push(dep.fail
           ? { seq: 3, step: 'build', stream: 'err', line: 'error: build failed', at: '2026-12-09T13:00:03Z' }
           : { seq: 3, step: 'release', stream: 'info', line: 'Live', at: '2026-12-09T13:00:03Z' });
         dep.status = dep.fail ? 'failed' : 'success';
         state.apps.get(dep.app_uuid).status = dep.fail ? 'failed' : 'running';
       }
-      return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= 2 });
+      return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= state.finishAfter });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/scale$/)) && req.method === 'POST') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      state.scaleBodies.push(body);
+      const cloud = app.server_id === null;
+      const shape = () => ({
+        app_uuid: p[1],
+        replicas: app.replicas ?? 1,
+        max_replicas: 3,
+        ...(cloud ? { size: app.size ?? 'tiny', autoscale: app.autoscale ?? null, sleep_when_idle: app.sleep ?? true } : {}),
+      });
+      if (body.sleep_when_idle !== undefined) app.sleep = body.sleep_when_idle;
+      if (body.sleep_when_idle !== undefined && body.replicas === undefined && !body.size && !body.autoscale) {
+        return send(200, { ...shape(), status: 'saved' });
+      }
+      if (body.autoscale && !cloud) return err(422, 'autoscale_cloud_only');
+      if (body.replicas === undefined && !body.autoscale) return err(422, 'invalid_replicas');
+      if (![...state.deployments.values()].some((d) => d.app_uuid === p[1])) return err(409, 'not_deployed');
+      if (body.size && !cloud) return err(422, 'invalid_size');
+      const n = body.replicas ?? Math.min(Math.max(app.replicas ?? 1, body.autoscale.min), body.autoscale.max);
+      if (n > 3) return send(422, { error: 'plan_limit', limit: 3 });
+      Object.assign(app, { replicas: n, size: body.size ?? app.size, autoscale: body.autoscale ?? null });
+      return send(202, { ...shape(), status: 'scaling' });
     }
     if ((p = m(/^\/v1\/deployments\/([^/]+)$/)) && req.method === 'GET') {
       const dep = state.deployments.get(p[1]);
       if (!dep) return err(404, 'not_found');
       return send(200, pub(dep));
     }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/(restart|stop|start)$/)) && req.method === 'POST') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]);
+      if (p[2] === 'start') {
+        if (app.status !== 'stopped') return err(409, 'not_stopped');
+        app.status = 'running';
+        return send(202, { app_uuid: p[1], status: 'starting' });
+      }
+      if (app.status === 'stopped') return err(409, p[2] === 'stop' ? 'already_stopped' : 'app_stopped');
+      if (!deps.length) return err(409, 'not_deployed');
+      if (deps.some((d) => d.status === 'queued')) return err(409, 'deploy_in_progress');
+      app.status = p[2] === 'stop' ? 'stopped' : 'maintenance';
+      return send(202, { app_uuid: p[1], status: p[2] === 'stop' ? 'stopping' : 'restarting' });
+    }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs$/)) && req.method === 'GET') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
       return send(200, { running: true, lines: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }] });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify)?)?$/))) {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      const host = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123.cloudploy-apps.link`;
+      const mine = () => [...state.domains.values()].filter((d) => d.app === p[1]);
+      const view = ({ app: _a, ...d }) => ({
+        ...d,
+        ssl_enabled: d.status === 'active',
+        dns_verified: d.status === 'active',
+        error: null,
+        ssl_expires_at: null,
+        cdn: null,
+        ownership: d.status === 'active' ? 'proven' : 'waiting_for_txt',
+        txt_record: d.status === 'active' ? null : { name: `_cloudploy-verify.${d.domain}`, value: 'cloudploy-verify=t1' },
+      });
+      const records = (d) =>
+        d.status === 'active'
+          ? []
+          : d.type === 'root'
+            ? [
+                { type: 'CNAME', name: '@', value: host, description: 'Recommended for most DNS providers.' },
+                { type: 'A', name: '@', value: '203.0.113.7', description: 'For providers without CNAME at the apex.' },
+              ]
+            : [{ type: 'CNAME', name: d.domain.split('.')[0], value: host, description: 'Point the subdomain at the app.' }];
+      if (!p[2] && req.method === 'GET') {
+        return send(200, {
+          domains: mine().map(view),
+          instructions: mine().filter((d) => d.status !== 'active').map((d) => ({ domain: d.domain, records: records(d), in_cloudflare: false })),
+          expected_a_record: '203.0.113.7',
+          expected_cname: host,
+          cloudflare_connected: false,
+          cloudflare_reconnect: false,
+          cloudflare_reconnect_url: null,
+          redirect_default_to_custom: false,
+          busy: false,
+          domain_error: null,
+          can_manage: true,
+        });
+      }
+      if (!p[2] && req.method === 'POST') {
+        state.domainBodies.push(body);
+        const name = String(body.domain ?? '').trim().toLowerCase();
+        if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name)) return err(422, 'invalid_domain');
+        const had = state.domains.get(name);
+        if (had && had.app !== p[1]) return err(422, 'domain_in_use');
+        const d = had ?? { app: p[1], domain: name, status: 'pending', is_primary: Boolean(body.is_primary), type: name.split('.').length > 2 ? 'subdomain' : 'root' };
+        state.domains.set(name, d);
+        return send(had ? 200 : 201, {
+          domain: view(d),
+          cloudflare_dns: null,
+          cloudflare_connect_url: null,
+          records: records(d),
+          next: 'Create both DNS records shown in records, then call verify_domain.',
+        });
+      }
+      const d = state.domains.get(decodeURIComponent(p[2] ?? ''));
+      if (!d || d.app !== p[1]) return err(404, 'domain_not_found');
+      if (p[3] && req.method === 'POST') {
+        if (state.dnsOk) d.status = 'active';
+        return send(200, {
+          domain: d.domain,
+          status: state.dnsOk ? 'verified' : 'failed',
+          message: state.dnsOk ? 'The domain points at the app.' : `No CNAME record for ${d.domain} yet.`,
+          domain_status: d.status,
+          expected_a_record: '203.0.113.7',
+          expected_cname: host,
+          ownership: view(d).ownership,
+          txt_record: view(d).txt_record,
+          next: state.dnsOk ? 'Verified. Call list_domains until ssl_enabled is true.' : 'Not live yet: call verify_domain again in a few minutes.',
+        });
+      }
+      if (!p[3] && req.method === 'DELETE') {
+        if (d.is_primary) return err(422, 'primary_domain');
+        state.domains.delete(d.domain);
+        return send(200, { domain: d.domain, cloudflare_record: 'elsewhere', message: 'Removed.' });
+      }
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/env$/))) {
       const env = state.env.get(p[1]);

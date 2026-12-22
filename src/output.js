@@ -38,3 +38,8 @@ export class Output {
     this.stderr.write(`error${code}: ${err.message ?? err}\n`);
   }
 }
+
+export function columns(rows) {
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+  return rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ').trimEnd());
+}

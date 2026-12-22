@@ -19,7 +19,7 @@ import {
   writeLink,
 } from './config.js';
 import { CliError, UsageError, EXPLAIN } from './errors.js';
-import { Output } from './output.js';
+import { Output, columns } from './output.js';
 import { collect, mb, pack } from './pack.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -33,13 +33,16 @@ Commands:
                            Reads the token from stdin when stdin is not a terminal.
   logout                   Forget the stored token.
   whoami                   Show the token's user and team.
+  apps                     List the team's apps.
   link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
   up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
                            on first use. Streams the deploy log; exits 1 if the deploy fails.
       --cloud              New app on CloudPloy Cloud (the default).
       --server <id>        New app on one of the team's servers.
       --name <name>        New app's name (default: the folder's name).
-      --detach             Return once the deploy is queued; do not stream the log.
+      -d, --detach         Return once the deploy is queued; do not stream the log.
+                           Agents and CI: use --detach, then poll \`cloudploy status\`.
+      --timeout <seconds>  Stop following after this long and exit 1. The deploy keeps running.
       --dry-run            List what would be uploaded; upload nothing.
       --image <ref>        Run a public registry image (nginx:1.27, ghcr.io/o/app:v2) instead
                            of uploading the folder; a linked image app switches to it.
@@ -51,14 +54,25 @@ Commands:
   redeploy                 Deploy the linked app again with nothing uploaded: its Git branch, or
                            for an app without one its last uploaded folder (kept 7 days), with
                            the current variables. Streams the deploy log; exits 1 if it fails.
-      --detach             Return once the deploy is queued; do not stream the log.
+      -d, --detach         Return once the deploy is queued; do not stream the log.
+                           Agents and CI: use --detach, then poll \`cloudploy status\`.
+      --timeout <seconds>  Stop following after this long and exit 1. The deploy keeps running.
   logs                     The app's runtime log (latest lines).
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
       -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
+  restart                  Restart the app's running copies.
+  stop                     Stop the app. It keeps its data and settings; its addresses answer
+                           503 until it is started.
+  start                    Start a stopped app.
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
+  scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
+                           copies turn autoscaling off.
+      --size <size>        CloudPloy Cloud: tiny, small, medium or large.
+      --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
+      --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
   env list                 Variable names (values are never shown).
   env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
@@ -66,6 +80,13 @@ Commands:
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
   env unset KEY...         Remove variables.
+  env ls, env rm           Short for \`env list\` and \`env unset\`.
+
+  domains ls               The app's custom domains, their state and the DNS records to create.
+  domains add <domain>     Add a custom domain and print the DNS records to create for it
+                           (--primary: make it the primary domain once verified).
+  domains verify <domain>  Check the domain's DNS now. Exits 1 until it is verified.
+  domains rm <domain>      Remove a custom domain.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -74,8 +95,15 @@ Global options:
   --app <uuid>             Use this app instead of the folder's .cloudploy.json.
   -h, --help               This help.   -v, --version   The version.
 
-Environment: CLOUDPLOY_TOKEN overrides the stored token. Files: ~/.config/cloudploy/config.json
-(the token, mode 0600) and .cloudploy.json in a linked folder (app uuid and team, safe to commit).
+Environment:
+  CLOUDPLOY_TOKEN          An API token; overrides the stored one.
+  CLOUDPLOY_API            API base URL (same as --api).
+  CLOUDPLOY_CONFIG_DIR     Folder for config.json (default ~/.config/cloudploy).
+  CLOUDPLOY_WEB            The console's address in the links the CLI prints
+                           (default https://cloudploy.com).
+
+Files: config.json in the config folder (the token, mode 0600) and .cloudploy.json in a linked
+folder (app uuid and team, safe to commit).
 Uploads honour .gitignore (nested ones too) and .cloudployignore, and always leave out .git.`;
 
 const GLOBAL = {
@@ -90,6 +118,7 @@ const COMMANDS = {
   login: {},
   logout: {},
   whoami: {},
+  apps: {},
   link: {},
   rollback: { detach: { type: 'boolean', short: 'd' } },
   up: {
@@ -97,20 +126,26 @@ const COMMANDS = {
     server: { type: 'string' },
     name: { type: 'string' },
     detach: { type: 'boolean', short: 'd' },
+    timeout: { type: 'string' },
     'dry-run': { type: 'boolean' },
     image: { type: 'string' },
     port: { type: 'string' },
   },
-  redeploy: { detach: { type: 'boolean', short: 'd' } },
+  redeploy: { detach: { type: 'boolean', short: 'd' }, timeout: { type: 'string' } },
   logs: {
     build: { type: 'boolean' },
     deployment: { type: 'string' },
     follow: { type: 'boolean', short: 'f' },
     lines: { type: 'string', short: 'n' },
   },
+  restart: {},
+  stop: {},
+  start: {},
   status: {},
   open: { console: { type: 'boolean' } },
+  domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
+  scale: { size: { type: 'string' }, autoscale: { type: 'string' }, sleep: { type: 'string' } },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -139,9 +174,10 @@ export async function main(argv, io = {}) {
         out.result({ version: VERSION }, VERSION);
         return 0;
       }
-      if (!cmd || argv.includes('-h') || argv.includes('--help') || cmd === 'help') {
-        stdout.write(`${HELP}\n`);
-        return cmd && cmd !== 'help' ? 2 : 0;
+      const known = !cmd || cmd === 'help';
+      if (known || (!out.json && (argv.includes('-h') || argv.includes('--help')))) {
+        out.result({ help: HELP }, HELP);
+        return known ? 0 : 2;
       }
       throw new UsageError(`Unknown command "${cmd}". Run \`cloudploy --help\`.`);
     }
@@ -158,23 +194,29 @@ export async function main(argv, io = {}) {
     }
     const opts = parsed.values;
     if (opts.help) {
-      stdout.write(`${HELP}\n`);
+      out.result({ help: HELP }, HELP);
       return 0;
     }
     const tok = await storedToken(env);
-    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token });
+    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token, retryMs: pollMs });
     const ctx = { api, out, opts, args: parsed.positionals.slice(1), env, cwd, stdin, stderr, pollMs, tokenSource: tok.source };
     const run = {
       login,
       logout,
       whoami,
+      apps,
       link,
       up,
+      scale,
       redeploy,
       rollback,
       logs,
+      restart: (c) => power(c, 'restart'),
+      stop: (c) => power(c, 'stop'),
+      start: (c) => power(c, 'start'),
       status,
       open,
+      domains,
       env: envCmd,
     }[cmd];
     return (await run(ctx)) ?? 0;
@@ -215,6 +257,12 @@ async function linkedApp(ctx) {
   const link = await findLink(ctx.cwd);
   if (!link) throw new CliError('not_linked', EXPLAIN.not_linked);
   return link;
+}
+
+function checkTimeout(opts) {
+  if (opts.timeout === undefined) return;
+  if (!/^[1-9]\d*$/.test(opts.timeout)) throw new UsageError('--timeout takes whole seconds, 1 or more.');
+  if (opts.detach) throw new UsageError('--timeout does not apply with --detach; nothing is followed.');
 }
 
 function appUrl(view) {
@@ -273,6 +321,28 @@ async function whoami(ctx) {
   );
 }
 
+async function apps(ctx) {
+  if (ctx.args.length) throw new UsageError('`cloudploy apps` takes no argument.');
+  const list = await ctx.api.apps();
+  ctx.out.result(
+    {
+      apps: list.map((a) => ({
+        uuid: a.uuid,
+        name: a.name,
+        type: a.type,
+        status: a.status,
+        url: appUrl(a),
+        target: a.target,
+        server_id: a.server_id ?? null,
+        last_deployed_at: a.last_deployed_at ?? null,
+      })),
+    },
+    list.length
+      ? columns(list.map((a) => [a.name, a.status, a.target === 'server' ? `server ${a.server_id}` : 'CloudPloy Cloud', appUrl(a) ?? '', a.uuid]))
+      : 'No apps yet. Run `cloudploy up` in a folder to create one.',
+  );
+}
+
 async function link(ctx) {
   const { api, out, args, cwd, stdin, stderr } = ctx;
   const want = args[0] ?? ctx.opts.app;
@@ -320,6 +390,7 @@ async function up(ctx) {
     if (!Number.isInteger(n) || n < 1 || n > 65535) throw new UsageError('--port takes a number from 1 to 65535.');
   }
   if (image && opts['dry-run']) throw new UsageError('--dry-run lists a folder upload; --image uploads nothing.');
+  checkTimeout(opts);
 
   if (opts['dry-run']) {
     const { entries, skipped, bytes } = await collect(dir);
@@ -429,7 +500,15 @@ async function finishDeploy(ctx, app, deployment, base) {
     );
     return 0;
   }
-  const final = await followDeploy(ctx, app.uuid, deployment.uuid);
+  const deadline = opts.timeout === undefined ? Infinity : Date.now() + Number(opts.timeout) * 1000;
+  const final = await followDeploy(ctx, app.uuid, deployment.uuid, { deadline });
+  if (!final) {
+    throw new CliError(
+      'deploy_timeout',
+      `The deploy is still running after ${opts.timeout} s. It was not stopped. Check it with \`cloudploy status\`, or follow it with \`cloudploy logs --build --follow\`.`,
+      { details: { ...base, deployment: { uuid: deployment.uuid } } },
+    );
+  }
   const view = await api.app(app.uuid).catch(() => app);
   const result = { ...base, app: brief(view), deployment: { uuid: final.uuid, status: final.status, duration: final.duration } };
   if (final.status !== 'success') {
@@ -463,6 +542,7 @@ async function rollback(ctx) {
 async function redeploy(ctx) {
   const { api, out, args, env } = ctx;
   if (args.length) throw new UsageError('`cloudploy redeploy` takes no folder; it uploads nothing. Run it in a linked folder, or pass --app.');
+  checkTimeout(ctx.opts);
   const link = await linkedApp(ctx);
   const app = await api.app(link.app);
   const deployment = await api.deploy(app.uuid);
@@ -472,7 +552,7 @@ async function redeploy(ctx) {
   return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
 }
 
-async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
+async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = Infinity } = {}) {
   const { api, out, pollMs } = ctx;
   let after = 0;
   let step = null;
@@ -503,6 +583,7 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true } = {}) {
     }
     if (page.next_after) continue;
     if (page.finished || !follow) break;
+    if (Date.now() >= deadline) return null;
     await sleep(pollMs);
   }
   return api.deployment(depUuid);
@@ -558,6 +639,19 @@ async function logs(ctx) {
   return 0;
 }
 
+const POWER = {
+  restart: 'Restart queued. Check it with `cloudploy status`.',
+  stop: 'Stop queued. The app keeps its data and settings and answers 503 until `cloudploy start`.',
+  start: 'Start queued. Check it with `cloudploy status`.',
+};
+
+async function power(ctx, action) {
+  if (ctx.args.length) throw new UsageError(`\`cloudploy ${action}\` takes no argument. Run it in a linked folder, or pass --app.`);
+  const { app } = await linkedApp(ctx);
+  const r = await ctx.api.power(app, action);
+  ctx.out.result({ app, status: r.status }, POWER[action]);
+}
+
 async function status(ctx) {
   const { api, out } = ctx;
   const link = await linkedApp(ctx);
@@ -606,6 +700,52 @@ function launch(url) {
   }
 }
 
+const SIZES = ['tiny', 'small', 'medium', 'large'];
+
+async function scale(ctx) {
+  const { api, out, opts, args } = ctx;
+  const body = {};
+  if (args.length > 1) throw new UsageError('`cloudploy scale` takes one number of copies.');
+  if (args.length) {
+    body.replicas = Number(args[0]);
+    if (!Number.isInteger(body.replicas) || body.replicas < 1 || body.replicas > 10) throw new UsageError('Copies are a whole number from 1 to 10.');
+  }
+  if (opts.size !== undefined) {
+    if (!SIZES.includes(opts.size)) throw new UsageError(`--size is ${SIZES.join(', ')}.`);
+    body.size = opts.size;
+  }
+  if (opts.autoscale !== undefined) {
+    const [, min, max] = /^([1-3])-([1-3])$/.exec(opts.autoscale) ?? [];
+    if (!min || Number(min) > Number(max)) throw new UsageError('--autoscale takes <min>-<max> with 1 <= min <= max <= 3, such as 1-3.');
+    body.autoscale = { min: Number(min), max: Number(max) };
+  }
+  if (opts.sleep !== undefined) {
+    if (opts.sleep !== 'on' && opts.sleep !== 'off') throw new UsageError('--sleep takes on or off.');
+    body.sleep_when_idle = opts.sleep === 'on';
+  }
+  if (!Object.keys(body).length) throw new UsageError('Say what to change: `cloudploy scale <copies>`, --size, --autoscale or --sleep.');
+  const { app } = await linkedApp(ctx);
+  if (body.size && body.replicas === undefined && !body.autoscale) {
+    body.replicas = (await api.app(app)).scale.replicas;
+  }
+  let r;
+  try {
+    r = await api.scale(app, body);
+  } catch (e) {
+    if (e.code === 'plan_limit' && e.details?.limit !== undefined) {
+      e.message = `The team's plan allows ${e.details.limit} copies of an app. Ask for fewer, or change the plan in the console.`;
+    }
+    throw e;
+  }
+  const { app_uuid: _uuid, ...rest } = r;
+  out.result(
+    { app, ...rest },
+    r.status === 'saved'
+      ? `Saved. The app ${r.sleep_when_idle ? 'sleeps when idle and starts on the next request' : 'stays awake when idle'}.`
+      : `Scaling to ${r.replicas} cop${r.replicas === 1 ? 'y' : 'ies'}${r.size ? ` at size ${r.size}` : ''}${r.autoscale ? `, autoscaling from ${r.autoscale.min} to ${r.autoscale.max}` : ''}. Check it with \`cloudploy status\`.`,
+  );
+}
+
 async function open(ctx) {
   const { api, out, opts } = ctx;
   const link = await linkedApp(ctx);
@@ -619,6 +759,69 @@ async function open(ctx) {
   }
   if (!out.json) launch(url);
   out.result({ url, opened: !out.json }, url);
+}
+
+function dnsLines(records, txt) {
+  return [
+    ...records.map((r) => `  ${r.type}  ${r.name}  ${r.value}`),
+    ...(records.length > 1 ? ['  (create one of these two, not both)'] : []),
+    ...(txt ? [`  TXT  ${txt.name}  ${txt.value}`] : []),
+  ];
+}
+
+async function domains(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [sub, domain, ...rest] = args;
+  const lists = sub === 'ls' || sub === 'list';
+  const removes = sub === 'rm' || sub === 'remove';
+  if (!lists && !removes && sub !== 'add' && sub !== 'verify') {
+    throw new UsageError('Use `cloudploy domains ls`, `domains add <domain>`, `domains verify <domain>` or `domains rm <domain>`.');
+  }
+  if (lists ? domain !== undefined : !domain || rest.length) {
+    throw new UsageError(lists ? '`cloudploy domains ls` takes no argument.' : `\`cloudploy domains ${sub}\` takes one domain.`);
+  }
+  if (opts.primary && sub !== 'add') throw new UsageError('--primary applies only to `cloudploy domains add`.');
+  const { app } = await linkedApp(ctx);
+  if (lists) {
+    const list = await api.domains(app);
+    out.result(
+      { app, ...list },
+      list.domains.length
+        ? list.domains.flatMap((d) => [
+            [d.domain, d.status, d.is_primary && 'primary', d.ssl_enabled && 'ssl'].filter(Boolean).join('  '),
+            ...dnsLines(list.instructions.find((i) => i.domain === d.domain)?.records ?? [], d.txt_record),
+          ])
+        : 'No custom domains. Add one with `cloudploy domains add <domain>`.',
+    );
+    return;
+  }
+  if (sub === 'add') {
+    const r = await api.addDomain(app, opts.primary ? { domain, is_primary: true } : { domain });
+    const name = r.domain.domain;
+    const next =
+      r.domain.status === 'active'
+        ? 'The domain is already active on this app.'
+        : r.records.length || r.domain.txt_record
+          ? `Create the DNS records at the domain's DNS provider, then run \`cloudploy domains verify ${name}\`.`
+          : 'CloudPloy created the DNS record in the team\'s Cloudflare. Check `cloudploy domains ls` in a minute or two.';
+    out.result({ app, ...r, next }, [`Added ${name} (${r.domain.status}).`, ...dnsLines(r.records, r.domain.txt_record), next]);
+    return;
+  }
+  if (sub === 'verify') {
+    const r = await api.verifyDomain(app, domain);
+    if (r.status !== 'verified') {
+      throw new CliError(
+        'domain_not_verified',
+        `${r.message} Fix the DNS records, wait a few minutes, then run \`cloudploy domains verify ${r.domain}\` again.`,
+        { details: r },
+      );
+    }
+    const next = `${r.domain} is verified. CloudPloy routes it and orders its certificate in a few minutes. Check \`cloudploy domains ls\`.`;
+    out.result({ app, ...r, next }, next);
+    return;
+  }
+  const r = await api.removeDomain(app, domain);
+  out.result({ app, ...r }, `Removed ${r.domain}. ${r.message}`);
 }
 
 async function envCmd(ctx) {
