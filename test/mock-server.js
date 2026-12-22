@@ -9,6 +9,7 @@ export const TOKEN = 'cp_test_0123456789abcdef';
 export async function startMock() {
   const state = {
     apps: new Map(),
+    pageSize: 100,
     uploads: new Map(),
     deployments: new Map(),
     lastUpload: new Map(),
@@ -95,7 +96,10 @@ export async function startMock() {
       return send(200, { user: { name: 'Test', email: 'test@example.com' }, team: { id: 'tm_1', name: 'Test team', slug: 'test-team' } });
     }
     if (req.method === 'GET' && path === '/v1/apps') {
-      return send(200, { data: [...state.apps.values()], next_cursor: null });
+      const all = [...state.apps.values()];
+      const from = Number(url.searchParams.get('cursor') ?? 0);
+      const to = from + Math.min(state.pageSize, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: all.slice(from, to), next_cursor: to < all.length ? String(to) : null });
     }
     if (req.method === 'POST' && path === '/v1/apps') {
       if (body.git_repository) return err(422, 'invalid_repository');
@@ -113,6 +117,8 @@ export async function startMock() {
         domain: null,
         url: null,
         server_id: body.target === 'server' ? body.server_id : null,
+        target: body.target === 'server' ? 'server' : 'cloud',
+        last_deployed_at: null,
         git_repository: null,
         git_branch: null,
         image: body.image ?? null,

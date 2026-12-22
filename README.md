@@ -20,6 +20,7 @@ Node.js 20 or newer.
 | `cloudploy login` | Stores an API token in `~/.config/cloudploy/config.json` (mode 0600) after checking it. Reads the token from stdin when piped: `printf %s "$TOKEN" \| cloudploy login`. |
 | `cloudploy logout` | Forgets the stored token. |
 | `cloudploy whoami` | The token's user and team. |
+| `cloudploy apps` | Lists the team's apps: name, state, where each runs, address and uuid. Needs no linked folder. |
 | `cloudploy link [app]` | Links the folder to an app (uuid or name) in `.cloudploy.json`; on a terminal it lists the team's apps. |
 | `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [-d, --detach] [--timeout s] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
 | `cloudploy up --image <ref> [--port n]` | Runs a public registry image (`nginx:1.27`, `ghcr.io/owner/app:v2`) instead of uploading: creates and links an image app on first use (named after the image, port 80 by default); in a linked image app folder it switches to the new image. Nothing is uploaded. |

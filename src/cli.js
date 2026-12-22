@@ -19,7 +19,7 @@ import {
   writeLink,
 } from './config.js';
 import { CliError, UsageError, EXPLAIN } from './errors.js';
-import { Output } from './output.js';
+import { Output, columns } from './output.js';
 import { collect, mb, pack } from './pack.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -33,6 +33,7 @@ Commands:
                            Reads the token from stdin when stdin is not a terminal.
   logout                   Forget the stored token.
   whoami                   Show the token's user and team.
+  apps                     List the team's apps.
   link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
   up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
                            on first use. Streams the deploy log; exits 1 if the deploy fails.
@@ -98,6 +99,7 @@ const COMMANDS = {
   login: {},
   logout: {},
   whoami: {},
+  apps: {},
   link: {},
   up: {
     cloud: { type: 'boolean' },
@@ -177,6 +179,7 @@ export async function main(argv, io = {}) {
       login,
       logout,
       whoami,
+      apps,
       link,
       up,
       redeploy,
@@ -284,6 +287,28 @@ async function whoami(ctx) {
   ctx.out.result(
     { user: a.user, team: a.team, token_source: ctx.tokenSource, api: ctx.api.base },
     `${a.user.email} on team ${a.team.name} (${a.team.slug}), token from ${ctx.tokenSource === 'env' ? 'CLOUDPLOY_TOKEN' : 'the config file'}.`,
+  );
+}
+
+async function apps(ctx) {
+  if (ctx.args.length) throw new UsageError('`cloudploy apps` takes no argument.');
+  const list = await ctx.api.apps();
+  ctx.out.result(
+    {
+      apps: list.map((a) => ({
+        uuid: a.uuid,
+        name: a.name,
+        type: a.type,
+        status: a.status,
+        url: appUrl(a),
+        target: a.target,
+        server_id: a.server_id ?? null,
+        last_deployed_at: a.last_deployed_at ?? null,
+      })),
+    },
+    list.length
+      ? columns(list.map((a) => [a.name, a.status, a.target === 'server' ? `server ${a.server_id}` : 'CloudPloy Cloud', appUrl(a) ?? '', a.uuid]))
+      : 'No apps yet. Run `cloudploy up` in a folder to create one.',
   );
 }
 
