@@ -172,6 +172,25 @@ export async function startMock() {
       app.status = 'deploying';
       return send(202, pub(dep));
     }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/rollback$/)) && req.method === 'POST') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]);
+      if (deps.some((d) => d.status === 'queued')) return err(409, 'deploy_in_progress');
+      const good = deps.filter((d) => d.status === 'success');
+      if (!good.length) {
+        if (app.status !== 'failed') return err(409, 'rollback_unavailable');
+        return send(202, { app_uuid: p[1], status: 'rolling_back' });
+      }
+      if (good.length < 2) return err(409, 'no_previous_image');
+      const uuid = randomUUID();
+      const fail = state.failNext;
+      state.failNext = false;
+      state.deployments.set(uuid, { uuid, app_uuid: p[1], upload_id: null, status: 'queued', type: 'rollback', branch: null,
+        commit_hash: null, commit_message: good.at(-2).commit_message, created_at: '2026-12-09T13:00:00Z', polls: 0, fail, entries: [] });
+      app.status = 'deploying';
+      return send(202, { app_uuid: p[1], status: 'rolling_back', deployment: uuid });
+    }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/deployments$/)) && req.method === 'GET') {
       const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]).reverse();
       return send(200, { data: deps.slice(0, Number(url.searchParams.get('limit') ?? 50)).map(pub), next_cursor: null });

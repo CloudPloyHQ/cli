@@ -95,6 +95,10 @@ export class Api {
     return this.get(`/v1/deployments/${enc(uuid)}`);
   }
 
+  rollback(uuid) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/rollback`);
+  }
+
   deployLogs(app, deployment, after) {
     return this.get(`/v1/apps/${enc(app)}/deployments/${enc(deployment)}/logs?after=${after}&limit=1000`);
   }
