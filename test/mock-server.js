@@ -17,8 +17,8 @@ export async function startMock() {
     puts: [],
     uploadError: null,
     failNext: false,
-    uploadsOff: false,
     finishAfter: 2,
+    uploadsOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
