@@ -52,6 +52,10 @@ Commands:
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
       -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
+  restart                  Restart the app's running copies.
+  stop                     Stop the app. It keeps its data and settings; its addresses answer
+                           503 until it is started.
+  start                    Start a stopped app.
   status                   The app's state, address and latest deploy.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
@@ -103,6 +107,9 @@ const COMMANDS = {
     follow: { type: 'boolean', short: 'f' },
     lines: { type: 'string', short: 'n' },
   },
+  restart: {},
+  stop: {},
+  start: {},
   status: {},
   open: { console: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
@@ -167,6 +174,9 @@ export async function main(argv, io = {}) {
       up,
       redeploy,
       logs,
+      restart: (c) => power(c, 'restart'),
+      stop: (c) => power(c, 'stop'),
+      start: (c) => power(c, 'start'),
       status,
       open,
       env: envCmd,
@@ -532,6 +542,19 @@ async function logs(ctx) {
   }
   out.result({ app, running }, undefined);
   return 0;
+}
+
+const POWER = {
+  restart: 'Restart queued. Check it with `cloudploy status`.',
+  stop: 'Stop queued. The app keeps its data and settings and answers 503 until `cloudploy start`.',
+  start: 'Start queued. Check it with `cloudploy status`.',
+};
+
+async function power(ctx, action) {
+  if (ctx.args.length) throw new UsageError(`\`cloudploy ${action}\` takes no argument. Run it in a linked folder, or pass --app.`);
+  const { app } = await linkedApp(ctx);
+  const r = await ctx.api.power(app, action);
+  ctx.out.result({ app, status: r.status }, POWER[action]);
 }
 
 async function status(ctx) {

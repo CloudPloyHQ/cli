@@ -35,6 +35,7 @@ Against a real brain: `CLOUDPLOY_API=http://127.0.0.1:<port> CLOUDPLOY_TOKEN=cp_
 ## API contract
 
 The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET/POST /v1/apps`,
+`POST /v1/apps/{uuid}/restart`, `/stop` and `/start` (no body; 202 with `status`),
 `GET /v1/apps/{uuid}`, `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
 to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
 `host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without

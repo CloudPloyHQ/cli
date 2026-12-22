@@ -25,6 +25,9 @@ Node.js 20 or newer.
 | `cloudploy up --image <ref> [--port n]` | Runs a public registry image (`nginx:1.27`, `ghcr.io/owner/app:v2`) instead of uploading: creates and links an image app on first use (named after the image, port 80 by default); in a linked image app folder it switches to the new image. Nothing is uploaded. |
 | `cloudploy redeploy [--detach]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>]` | Runtime log, or with `--build` the latest deploy's log. |
+| `cloudploy restart` | Restarts the app's running copies. |
+| `cloudploy stop` | Stops the app. It keeps its data and settings, and its addresses answer 503 until it is started. |
+| `cloudploy start` | Starts a stopped app. |
 | `cloudploy status` | State, address and latest deploy. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
