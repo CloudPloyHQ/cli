@@ -14,14 +14,14 @@ export async function startMock() {
     lastUpload: new Map(),
     env: new Map(),
     requests: [],
-    puts: [],
-    uploadError: null,
-    failNext: false,
-    uploadsOff: false,
     idempotent: new Map(),
     dropAnswer: null,
     dropForever: false,
     busyOnce: null,
+    puts: [],
+    uploadError: null,
+    failNext: false,
+    uploadsOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
