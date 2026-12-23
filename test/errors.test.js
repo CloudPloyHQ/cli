@@ -36,6 +36,7 @@ const ROUTES = {
   ],
   'GET /v1/apps/{uuid}/deployments': ['invalid_cursor'],
   'GET /v1/apps/{uuid}/deployments/{deployment}/logs': [],
+  'POST /v1/apps/{uuid}/deployments/{deployment}/cancel': [...WRITE, 'not_queued', 'not_cancellable'],
   'GET /v1/deployments/{uuid}': [],
   'GET /v1/apps/{uuid}/runtime-logs': ['forbidden', 'server_unavailable', 'logs_unavailable'],
   'GET /v1/apps/{uuid}/env': [],

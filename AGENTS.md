@@ -41,8 +41,8 @@ to `put_url` with exactly `Content-Length: size` and no other header (the signat
 `host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without
 one its last deployed upload of the past 7 days, else `upload_required`),
 `POST /v1/apps/{uuid}/rollback` (no body; `deployment` in the answer is the rollback deployment to follow, absent for an app whose first deploy failed),
-`GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `GET /v1/deployments/{uuid}`,
-`GET /v1/apps/{uuid}/runtime-logs`, `GET/PATCH /v1/apps/{uuid}/env`. Every `POST` carries an `Idempotency-Key` (one per operation, kept across its retries after a
+`GET /v1/apps/{uuid}/deployments[/{d}/logs]`, `POST /v1/apps/{uuid}/deployments/{d}/cancel` (no body; queued only, else `not_queued`), `GET /v1/deployments/{uuid}`,
+`GET /v1/apps/{uuid}/runtime-logs` (`lines`, `since` as RFC 3339), `GET/PATCH /v1/apps/{uuid}/env`. Every `POST` carries an `Idempotency-Key` (one per operation, kept across its retries after a
 network error or `idempotency_request_in_progress`; three tries). Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
 Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless

@@ -121,6 +121,10 @@ export class Api {
     return this.get(`/v1/deployments/${enc(uuid)}`);
   }
 
+  cancelDeployment(app, deployment) {
+    return this.request('POST', `/v1/apps/${enc(app)}/deployments/${enc(deployment)}/cancel`);
+  }
+
   rollback(uuid) {
     return this.request('POST', `/v1/apps/${enc(uuid)}/rollback`);
   }
