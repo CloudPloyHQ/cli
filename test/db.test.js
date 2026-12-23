@@ -48,7 +48,7 @@ test('db ls: the team\'s databases, with no linked folder', async () => {
   assert.deepEqual(r.json, [{ ok: true, databases: [] }]);
   const empty = sink(true);
   assert.equal(await main(['db', 'ls'], { env, stdout: empty, stderr: sink(true) }), 0);
-  assert.equal(empty.text, 'No databases. Create one in the CloudPloy console.\n');
+  assert.equal(empty.text, 'No databases. Create one with `cloudploy db create`.\n');
 
   mock.state.databases.set('ab12cd34', database('ab12cd34', 'main'));
   mock.state.databases.set('ee55ff66', database('ee55ff66', 'cache', { kind: 'redis', version: '8', target: 'server', server_id: 7, server_name: 'box', cloud: false, status: 'stopped' }));

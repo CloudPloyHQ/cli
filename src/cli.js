@@ -34,6 +34,7 @@ Commands:
   logout                   Forget the stored token.
   whoami                   Show the token's user and team.
   apps                     List the team's apps.
+  servers                  The team's servers and their ids (for --server).
   link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
   up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
                            on first use. Streams the deploy log; exits 1 if the deploy fails.
@@ -91,9 +92,21 @@ Commands:
   domains rm <domain>      Remove a custom domain.
 
   db ls                    The team's databases.
+  db create <name>         Create a database. It starts in creating; \`db ls\` shows when it runs.
+      --kind <kind>        postgres, mysql or redis.
+      --cloud              On CloudPloy Cloud.
+      --server <id>        On one of the team's servers. Give --cloud or --server.
+      --version <v>        Engine version (default: the newest).
+      --memory <mb>        Memory in MB: 256, 512 (default), 1024 or 2048.
   db link <database>       Link the app to a database (its id or name). The next deploy gets
                            the connection URL in DATABASE_URL, or REDIS_URL for Redis.
       --var <NAME>         Put the URL in this variable instead.
+  db backups ls <database>   The database's backups, newest first, and its daily schedule.
+  db backups run <database>  Back the database up now.
+  db backups restore <database> <backup>
+                           Replace the database's data with a finished backup (its id from
+                           \`db backups ls\`). The data as it is now is backed up first.
+      --confirm <name>     The database's exact name. Needed; there is no prompt.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -124,9 +137,18 @@ const GLOBAL = {
 const COMMANDS = {
   login: {},
   logout: {},
-  db: { var: { type: 'string' } },
+  db: {
+    var: { type: 'string' },
+    kind: { type: 'string' },
+    cloud: { type: 'boolean' },
+    server: { type: 'string' },
+    version: { type: 'string' },
+    memory: { type: 'string' },
+    confirm: { type: 'string' },
+  },
   whoami: {},
   apps: {},
+  servers: {},
   link: {},
   rollback: { detach: { type: 'boolean', short: 'd' } },
   up: {
@@ -215,6 +237,7 @@ export async function main(argv, io = {}) {
       db,
       whoami,
       apps,
+      servers,
       link,
       up,
       scale,
@@ -351,6 +374,17 @@ async function apps(ctx) {
     list.length
       ? columns(list.map((a) => [a.name, a.status, a.target === 'server' ? `server ${a.server_id}` : 'CloudPloy Cloud', appUrl(a) ?? '', a.uuid]))
       : 'No apps yet. Run `cloudploy up` in a folder to create one.',
+  );
+}
+
+async function servers(ctx) {
+  if (ctx.args.length && ctx.args.join(' ') !== 'ls') throw new UsageError('`cloudploy servers` takes no argument.');
+  const list = await ctx.api.servers();
+  ctx.out.result(
+    { servers: list },
+    list.length
+      ? columns(list.map((s) => [String(s.id), s.name, s.status, [s.provider, s.region].filter(Boolean).join(' '), s.instance_type ?? '', s.ip_address ?? '']))
+      : 'No servers. Add one on the Servers page of the console, or deploy to CloudPloy Cloud with `cloudploy up`.',
   );
 }
 
@@ -600,25 +634,17 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
   return api.deployment(depUuid);
 }
 
-async function db(ctx) {
-  const { api, out, opts, args } = ctx;
-  const [sub, want, ...rest] = args;
-  const lists = sub === 'ls' || sub === 'list';
-  if (!lists && sub !== 'link') throw new UsageError('Use `cloudploy db ls` or `cloudploy db link <database>`.');
-  if (lists ? want !== undefined || opts.var !== undefined : !want || rest.length) {
-    throw new UsageError(lists ? '`cloudploy db ls` takes no argument.' : '`cloudploy db link` takes one database: its id or name.');
-  }
-  if (lists) {
-    const all = await api.databases();
-    out.result(
-      { databases: all },
-      all.length
-        ? columns(all.map((d) => [d.name, `${d.kind} ${d.version}`, d.status, d.server_name ?? '', d.public_id]))
-        : 'No databases. Create one in the CloudPloy console.',
-    );
-    return;
-  }
-  const { app } = await linkedApp(ctx);
+const KINDS = ['postgres', 'mysql', 'redis'];
+const DB = {
+  ls: { args: 0, opts: [], usage: '`cloudploy db ls` takes no argument.' },
+  create: { args: 1, opts: ['kind', 'cloud', 'server', 'version', 'memory'], usage: '`cloudploy db create` takes one name.' },
+  link: { args: 1, opts: ['var'], usage: '`cloudploy db link` takes one database: its id or name.' },
+  'backups ls': { args: 1, opts: [], usage: '`cloudploy db backups ls` takes one database: its id or name.' },
+  'backups run': { args: 1, opts: [], usage: '`cloudploy db backups run` takes one database: its id or name.' },
+  'backups restore': { args: 2, opts: ['confirm'], usage: '`cloudploy db backups restore` takes a database (its id or name) and a backup id.' },
+};
+
+async function findDatabase(api, want) {
   const w = want.toLowerCase();
   const all = await api.databases();
   const found = all.filter((d) => d.public_id === w);
@@ -627,11 +653,84 @@ async function db(ctx) {
   if (found.length > 1) {
     throw new CliError('ambiguous_database', `${found.length} databases are named "${want}". Pass the id: ${found.map((d) => d.public_id).join(', ')}.`);
   }
-  const { database } = await api.linkDatabase(found[0].public_id, opts.var ? { app, var_name: opts.var } : { app });
-  const varName = database.links.find((l) => l.app_uuid === app)?.var_name ?? null;
+  return found[0];
+}
+
+async function db(ctx) {
+  const { api, out, opts, args } = ctx;
+  const words = args[0] === 'backups' ? 2 : 1;
+  const sub = args.slice(0, words).join(' ').replace(/^list$/, 'ls');
+  const rest = args.slice(words);
+  if (!Object.hasOwn(DB, sub)) {
+    throw new UsageError('Use `cloudploy db ls`, `db create <name>`, `db link <database>` or `db backups ls|run|restore <database>`.');
+  }
+  if (rest.length !== DB[sub].args) throw new UsageError(DB[sub].usage);
+  const stray = Object.keys(COMMANDS.db).find((o) => opts[o] !== undefined && !DB[sub].opts.includes(o));
+  if (stray) throw new UsageError(`--${stray} does not apply to \`cloudploy db ${sub}\`.`);
+  if (sub === 'ls') {
+    const all = await api.databases();
+    out.result(
+      { databases: all },
+      all.length
+        ? columns(all.map((d) => [d.name, `${d.kind} ${d.version}`, d.status, d.server_name ?? '', d.public_id]))
+        : 'No databases. Create one with `cloudploy db create`.',
+    );
+    return;
+  }
+  if (sub === 'create') {
+    if (!KINDS.includes(opts.kind)) throw new UsageError(`--kind is ${KINDS.join(', ')}.`);
+    if (Boolean(opts.cloud) === (opts.server !== undefined)) {
+      throw new UsageError('Say where the database runs: --cloud, or --server <id> with one of the team\'s servers (`cloudploy servers` lists them).');
+    }
+    if (opts.server !== undefined && !/^\d+$/.test(opts.server)) throw new UsageError('--server takes a server id (a number).');
+    if (opts.memory !== undefined && !/^\d+$/.test(opts.memory)) throw new UsageError('--memory takes megabytes: 256, 512, 1024 or 2048.');
+    const body = { name: rest[0], kind: opts.kind, ...(opts.cloud ? { target: 'cloud' } : { target: 'server', server_id: Number(opts.server) }) };
+    if (opts.version !== undefined) body.version = opts.version;
+    if (opts.memory !== undefined) body.memory_mb = Number(opts.memory);
+    const database = await api.createDatabase(body);
+    const next = `Run \`cloudploy db ls\` until its status is running, then \`cloudploy db link ${database.name}\` in the app's folder.`;
+    out.result({ database, next }, `Creating ${database.name} (${database.kind} ${database.version}) on ${database.server_name}. ${next}`);
+    return;
+  }
+  if (sub === 'link') {
+    const { app } = await linkedApp(ctx);
+    const found = await findDatabase(api, rest[0]);
+    const { database } = await api.linkDatabase(found.public_id, opts.var ? { app, var_name: opts.var } : { app });
+    const varName = database.links.find((l) => l.app_uuid === app)?.var_name ?? null;
+    out.result(
+      { app, database, var_name: varName, next: 'Run `cloudploy redeploy` to apply: the next deploy adds the variables and joins the database\'s network.' },
+      `Linked the app to ${database.name} (${database.kind}); its URL comes in ${varName}. Run \`cloudploy redeploy\` to apply.`,
+    );
+    return;
+  }
+  if (sub === 'backups restore') {
+    if (!/^\d+$/.test(rest[1])) throw new UsageError('The backup is its id, a number from `cloudploy db backups ls`.');
+    if (!opts.confirm) throw new UsageError('A restore replaces the database\'s data with the backup. Pass --confirm <the database\'s name> to go ahead.');
+  }
+  const found = await findDatabase(api, rest[0]);
+  if (sub === 'backups restore') {
+    let database;
+    try {
+      database = await api.restoreBackup(found.public_id, rest[1], opts.confirm);
+    } catch (e) {
+      if (e.code === 'confirm_name_required') e.message = `Pass the database's exact name: --confirm ${found.name}.`;
+      throw e;
+    }
+    const next = 'A backup of the data as it is now is taken first. Check `cloudploy db ls` until its status is running.';
+    out.result({ database, backup: Number(rest[1]), next }, `Restoring ${database.name} from backup ${rest[1]}. ${next}`);
+    return;
+  }
+  const { data, ...settings } = await (sub === 'backups run' ? api.backupNow(found.public_id) : api.backups(found.public_id));
+  const daily = settings.enabled && settings.hour !== null
+    ? `A backup runs daily at ${String(settings.hour).padStart(2, '0')}:00 UTC and is kept ${settings.retention_days} days.`
+    : 'Daily backups are off.';
   out.result(
-    { app, database, var_name: varName, next: 'Run `cloudploy redeploy` to apply: the next deploy adds the variables and joins the database\'s network.' },
-    `Linked the app to ${database.name} (${database.kind}); its URL comes in ${varName}. Run \`cloudploy redeploy\` to apply.`,
+    { database: found.public_id, backups: data, ...settings },
+    sub === 'backups run'
+      ? `Backup queued. \`cloudploy db backups ls ${found.name}\` shows when it is done.`
+      : data.length
+        ? columns(data.map((b) => [String(b.id), b.started_at, b.trigger, b.status, b.size_bytes ? mb(b.size_bytes) : b.error ?? '']))
+        : `No backups yet. ${daily} Run one now with \`cloudploy db backups run ${found.name}\`.`,
   );
 }
 

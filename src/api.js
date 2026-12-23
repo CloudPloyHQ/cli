@@ -78,17 +78,25 @@ export class Api {
     }
   }
 
-  async apps() {
+  async pages(path) {
     const out = [];
     let cursor;
     do {
       const q = new URLSearchParams({ limit: '100' });
       if (cursor) q.set('cursor', cursor);
-      const page = await this.get(`/v1/apps?${q}`);
+      const page = await this.get(`${path}?${q}`);
       out.push(...(page.data ?? []));
       cursor = page.next_cursor;
     } while (cursor);
     return out;
+  }
+
+  apps() {
+    return this.pages('/v1/apps');
+  }
+
+  servers() {
+    return this.pages('/v1/servers');
   }
 
   app(uuid) {
@@ -170,6 +178,22 @@ export class Api {
 
   async databases() {
     return (await this.get('/v1/databases')).data ?? [];
+  }
+
+  createDatabase(body) {
+    return this.request('POST', '/v1/databases', body);
+  }
+
+  backups(id) {
+    return this.get(`/v1/databases/${enc(id)}/backups`);
+  }
+
+  backupNow(id) {
+    return this.request('POST', `/v1/databases/${enc(id)}/backups`);
+  }
+
+  restoreBackup(id, backup, name) {
+    return this.request('POST', `/v1/databases/${enc(id)}/backups/${enc(backup)}/restore`, { confirm_name: name });
   }
 
   linkDatabase(id, body) {

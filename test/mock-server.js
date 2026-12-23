@@ -43,7 +43,7 @@ export async function startMock() {
     const raw = Buffer.concat(chunks);
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
-    state.requests.push({ method: req.method, path, headers: req.headers });
+    state.requests.push({ method: req.method, path, query: url.search, headers: req.headers });
     const key = req.method === 'POST' ? req.headers['idempotency-key'] : undefined;
     const write = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
