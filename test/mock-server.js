@@ -31,6 +31,7 @@ export async function startMock() {
     finishAfter: 2,
     uploadsOff: false,
     apiOff: false,
+    runtime: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }],
   };
 
   const server = http.createServer(async (req, res) => {
@@ -39,7 +40,7 @@ export async function startMock() {
     const raw = Buffer.concat(chunks);
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
-    state.requests.push({ method: req.method, path, headers: req.headers });
+    state.requests.push({ method: req.method, path, query: url.search, headers: req.headers });
     const key = req.method === 'POST' ? req.headers['idempotency-key'] : undefined;
     const write = (status, body, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -253,6 +254,14 @@ export async function startMock() {
       }
       return send(200, { lines: all.filter((l) => l.seq > after), next_after: null, finished: dep.polls >= state.finishAfter });
     }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/deployments\/([^/]+)\/cancel$/)) && req.method === 'POST') {
+      const dep = state.deployments.get(p[2]);
+      if (!dep || dep.app_uuid !== p[1]) return err(404, 'not_found');
+      if (dep.status !== 'queued') return err(409, 'not_queued');
+      if (dep.type === 'resize') return err(409, 'not_cancellable');
+      dep.status = 'cancelled';
+      return send(200, pub(dep));
+    }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/scale$/)) && req.method === 'POST') {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
@@ -299,7 +308,9 @@ export async function startMock() {
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs$/)) && req.method === 'GET') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
-      return send(200, { running: true, lines: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }] });
+      const since = url.searchParams.get('since');
+      const lines = state.runtime.filter((l) => !since || Date.parse(l.at) > Date.parse(since));
+      return send(200, { running: true, lines: lines.slice(-Number(url.searchParams.get('lines') ?? 100)) });
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify)?)?$/))) {
       const app = state.apps.get(p[1]);

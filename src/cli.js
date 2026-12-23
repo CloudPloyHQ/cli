@@ -62,6 +62,8 @@ Commands:
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
       -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
+      --since <time>       Runtime lines after this time only: 30s, 10m, 2h or 1d ago, or a
+                           time such as 2026-12-09T13:00:00Z.
   restart                  Restart the app's running copies.
   stop                     Stop the app. It keeps its data and settings; its addresses answer
                            503 until it is started.
@@ -69,6 +71,8 @@ Commands:
   status                   The app's state, address and latest deploy.
   deployments              The app's deploys, newest first.
       -n, --limit <n>      How many to show (1 to 100, default 20).
+  deployments cancel <uuid>  Cancel a deployment that has not started (still queued). One that
+                           started runs to its end.
   open                     Open the app's address in the browser (--console: its console page).
                            In JSON mode the URL is printed, not opened.
   scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
@@ -146,6 +150,7 @@ const COMMANDS = {
     deployment: { type: 'string' },
     follow: { type: 'boolean', short: 'f' },
     lines: { type: 'string', short: 'n' },
+    since: { type: 'string' },
   },
   restart: {},
   stop: {},
@@ -636,10 +641,22 @@ async function db(ctx) {
   );
 }
 
+const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+function sinceTime(given) {
+  const [, n, unit] = /^([1-9]\d*)([smhd])$/.exec(given) ?? [];
+  const at = n ? Date.now() - Number(n) * UNIT_MS[unit] : /^\d{4}-\d\d-\d\d/.test(given) ? Date.parse(given) : NaN;
+  if (Number.isNaN(at)) throw new UsageError('--since takes 30s, 10m, 2h or 1d, or a time such as 2026-12-09T13:00:00Z.');
+  return new Date(at).toISOString();
+}
+
 async function logs(ctx) {
   const { api, out, opts, pollMs } = ctx;
+  const build = opts.build || opts.deployment;
+  if (build && opts.since !== undefined) throw new UsageError('--since applies to the runtime log, not with --build or --deployment.');
+  let since = opts.since === undefined ? undefined : sinceTime(opts.since);
   const { app } = await linkedApp(ctx);
-  if (opts.build || opts.deployment) {
+  if (build) {
     const dep = opts.deployment ? { uuid: opts.deployment } : await api.latestDeployment(app);
     if (!dep) throw new CliError('not_deployed', EXPLAIN.not_deployed);
     const final = await followDeploy(ctx, app, dep.uuid, { follow: Boolean(opts.follow) });
@@ -651,14 +668,13 @@ async function logs(ctx) {
     lines = Number(opts.lines);
     if (!Number.isInteger(lines) || lines < 1 || lines > 500) throw new UsageError('--lines is 1 to 500.');
   }
-  let since;
   let seenAt = new Set();
   let first = true;
   let running = false;
   for (;;) {
     let page;
     try {
-      page = await api.runtimeLogs(app, first ? { lines } : { lines: 500, since });
+      page = await api.runtimeLogs(app, { lines: first ? lines : 500, since });
     } catch (e) {
       if (opts.follow && e.code === 'rate_limited') {
         await sleep((e.retryAfter ?? 5) * 1000);
@@ -736,7 +752,19 @@ async function status(ctx) {
 
 async function deployments(ctx) {
   const { api, out, opts, args } = ctx;
-  if (args.length) throw new UsageError('`cloudploy deployments` takes no argument.');
+  if (args[0] === 'cancel') {
+    if (args.length !== 2 || opts.limit !== undefined) throw new UsageError('`cloudploy deployments cancel` takes one deployment uuid.');
+    const { app } = await linkedApp(ctx);
+    try {
+      const deployment = await api.cancelDeployment(app, args[1]);
+      out.result({ app, deployment }, `Cancelled deployment ${deployment.uuid}.`);
+    } catch (e) {
+      if (e.code === 'not_found') e.message = `No deployment ${args[1]} on this app. \`cloudploy deployments\` lists them.`;
+      throw e;
+    }
+    return;
+  }
+  if (args.length) throw new UsageError('Use `cloudploy deployments` or `cloudploy deployments cancel <uuid>`.');
   const limit = Number(opts.limit ?? 20);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError('--limit is 1 to 100.');
   const { app } = await linkedApp(ctx);

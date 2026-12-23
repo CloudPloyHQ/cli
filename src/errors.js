@@ -95,6 +95,8 @@ export const EXPLAIN = {
   not_stopped: 'The app is not stopped, so there is nothing to start. `cloudploy status` shows its state.',
   restart_in_progress: 'A restart, stop or start of this app is running. Wait a minute, check `cloudploy status`, then try again.',
   scale_in_progress: 'A scale of this app is running. Wait a minute, check `cloudploy status`, then try again.',
+  not_queued: 'The deployment already started or ended, so it cannot be cancelled. One that started runs to its end; `cloudploy deployments` shows its state.',
+  not_cancellable: 'A resize or a move cannot be cancelled. It runs to its end.',
   no_previous_image: 'There is no earlier release to roll back to. Deploy again with `cloudploy up` or `cloudploy redeploy`.',
   nothing_to_roll_back: 'There is no earlier release to roll back to. Deploy again with `cloudploy up` or `cloudploy redeploy`.',
   rollback_unavailable: 'There is no earlier release to roll back to. Deploy again with `cloudploy up` or `cloudploy redeploy`.',
