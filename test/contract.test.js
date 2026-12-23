@@ -24,7 +24,7 @@ after(() => mock.close());
 
 const readme = () => readFile(new URL('../README.md', import.meta.url), 'utf8');
 const ticked = (cell) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-const NESTED = { apps: (r) => r.apps[0], status: (r) => r.app, deployments: (r) => r.deployments[0], 'env list': (r) => r.variables[0], 'db ls': (r) => r.databases[0] };
+const NESTED = { apps: (r) => r.apps[0], status: (r) => r.app, deployments: (r) => r.deployments[0], 'env list': (r) => r.variables[0] };
 
 test('every read command prints the fields the README promises, with --json on a terminal and without one', async () => {
   mock.state.databases.set('ab12cd34', { public_id: 'ab12cd34', name: 'main', kind: 'postgres', version: '17', status: 'running', server_name: 'CloudPloy Cloud', links: [] });
