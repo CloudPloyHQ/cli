@@ -59,6 +59,22 @@ const ROUTES = {
   'POST /v1/apps/{uuid}/domains/{domain}/verify': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'no_server'],
   'DELETE /v1/apps/{uuid}/domains/{domain}': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'primary_domain'],
   'GET /v1/databases': ['project_not_found', 'environment_not_found', 'databases_not_enabled'],
+  'GET /v1/servers': ['invalid_cursor'],
+  'POST /v1/databases': [
+    ...WRITE, 'server_not_found', 'project_not_found', 'environment_not_found', 'databases_not_enabled', 'database_limit_reached',
+    'server_database_limit_reached', 'spend_cap_reached', 'invalid_name', 'name_taken', 'invalid_kind', 'invalid_version',
+    'invalid_memory', 'invalid_target', 'server_id_required', 'server_unavailable', 'cloud_unavailable', 'limit_reached',
+    'cloud_full', 'unavailable',
+  ],
+  'GET /v1/databases/{id}/backups': ['databases_not_enabled', 'backups_not_enabled'],
+  'POST /v1/databases/{id}/backups': [
+    ...WRITE, 'databases_not_enabled', 'backups_not_enabled', 'database_not_running', 'server_unavailable',
+    'database_operation_in_progress', 'too_many_backups_today',
+  ],
+  'POST /v1/databases/{id}/backups/{backup}/restore': [
+    ...WRITE, 'backup_not_found', 'databases_not_enabled', 'backups_not_enabled', 'database_not_running', 'backup_not_ready',
+    'server_unavailable', 'database_operation_in_progress', 'confirm_name_required',
+  ],
   'POST /v1/databases/{id}/links': [
     ...WRITE, 'app_not_found', 'databases_not_enabled', 'database_deleting', 'already_linked', 'invalid_var_name',
     'var_name_taken', 'different_environment', 'different_server', 'database_managed', 'private_network_required',

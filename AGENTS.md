@@ -56,7 +56,11 @@ Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, 
 Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
 (200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
 
-Databases: `GET /v1/databases` (`{data}`, no paging) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
+Servers: `GET /v1/servers` (paged like apps).
+
+Databases: `GET /v1/databases` (`{data}`, no paging), `POST /v1/databases` (`{name, kind, target, server_id?, version?, memory_mb?}` → 202, the database in `creating`),
+`GET/POST /v1/databases/{public_id}/backups` (`{data, bucket, enabled, hour, retention_days}`; POST with no body backs up now),
+`POST /v1/databases/{public_id}/backups/{backup}/restore` (`{confirm_name}` → 202, the database) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
 
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
