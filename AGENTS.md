@@ -11,6 +11,7 @@ not a terminal is part of the contract.
 - `src/api.js`: brain's public API client and the presigned S3 PUT (`putFile`).
 - `src/pack.js`: folder walk, `.gitignore`/`.cloudployignore` matching, symlink check, gzip tar.
 - `src/tar.js`: the ustar/PAX writer (and a reader the tests use).
+- `src/envfile.js`: the `.env` reader for `env set --from-file`.
 - `src/errors.js`: brain error codes with their one-line explanations.
 - `src/config.js`: `~/.config/cloudploy/config.json` (token, 0600) and `.cloudploy.json` links.
 - `test/`: `node:test` suites; `test/mock-server.js` fakes brain and S3 for the end-to-end tests.
@@ -41,7 +42,7 @@ Against a real brain: `CLOUDPLOY_API=http://127.0.0.1:<port> CLOUDPLOY_TOKEN=cp_
 
 The CLI follows brain's public API (`brain/src/public`): `GET /v1/account`, `GET/POST /v1/apps`,
 `POST /v1/apps/{uuid}/restart`, `/stop` and `/start` (no body; 202 with `status`),
-`GET /v1/apps/{uuid}`, `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
+`GET /v1/apps/{uuid}`, `DELETE /v1/apps/{uuid}?confirm=true` (202 `deleting`), `POST /v1/apps/{uuid}/uploads` (`{size}` → `{upload_id, put_url}`), a `PUT`
 to `put_url` with exactly `Content-Length: size` and no other header (the signature covers
 `host;content-length`), `POST /v1/apps/{uuid}/deploy` (`{upload_id}`; no body redeploys the branch, or an app without
 one its last deployed upload of the past 7 days, else `upload_required`),

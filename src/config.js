@@ -76,6 +76,10 @@ export async function readLink(dir) {
   }
 }
 
+export async function removeLink(dir) {
+  await rm(join(dir, LINK_FILE), { force: true });
+}
+
 export async function writeLink(dir, link) {
   const path = join(dir, LINK_FILE);
   await writeFile(path, `${JSON.stringify(link, null, 2)}\n`);

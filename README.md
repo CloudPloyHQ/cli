@@ -21,6 +21,7 @@ Node.js 20 or newer.
 | `cloudploy logout` | Forgets the stored token. |
 | `cloudploy whoami` | The token's user and team. |
 | `cloudploy apps` | Lists the team's apps: name, state, where each runs, address and uuid. Needs no linked folder. |
+| `cloudploy apps delete [-y, --yes]` | Deletes the linked app (or `--app <uuid>`) for good: its containers, files, custom domains and DNS records. On a terminal it asks for the app's name; with no terminal, or with `--json`, it needs `--yes`. It also removes the folder's `.cloudploy.json`. Team owners and admins only. |
 | `cloudploy servers` | Lists the team's servers: id, name, state, provider and region, size and address. The id is what `--server` takes. Needs no linked folder. |
 | `cloudploy link [app]` | Links the folder to an app (uuid or name) in `.cloudploy.json`; on a terminal it lists the team's apps. |
 | `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [-d, --detach] [--timeout s] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
@@ -46,7 +47,7 @@ Node.js 20 or newer.
 | `cloudploy db backups run <database>` | Backs the database up now. `db backups ls` shows when it is `done`. |
 | `cloudploy db backups restore <database> <backup> --confirm <name>` | Replaces the database's data with a finished backup, in place; the data as it is now is backed up first. `--confirm` takes the database's exact name and is always needed: there is no prompt. Team owners and admins only. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
-| `cloudploy env set KEY=VALUE... [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. |
+| `cloudploy env set [KEY=VALUE...] [--from-file <path>] [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. `--from-file .env` takes the file's `KEY=VALUE` lines too: single and double quotes (a quoted value may span lines; `\n` in double quotes is a new line), `# comments`, `export KEY=`, and the last of a repeated key. An argument wins over the file. Values are never printed. |
 | `cloudploy env unset KEY...` | Removes variables. |
 | `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large, `--autoscale 1-3` runs between two counts, and `--sleep` stops an idle app until its next request. Fixed copies turn autoscaling off. |
 

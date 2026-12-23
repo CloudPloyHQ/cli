@@ -77,6 +77,7 @@ const typing = (text) => {
   stdin.end(text);
   return stdin;
 };
+const screen = (to) => Object.assign(new PassThrough(), { isTTY: true, write: to.write });
 const exists = (path) => access(path).then(() => true, () => false);
 
 test('apps delete: without a terminal it needs --yes, and sends nothing without it', async () => {
@@ -125,15 +126,15 @@ test('apps delete: on a terminal the app\'s name is typed to confirm; --app leav
 
   let err = sink(true);
   let out = sink(true);
-  assert.equal(await main(['apps', 'delete'], { env, cwd: dir, stdin: typing('shoP\n'), stdout: out, stderr: err }), 1);
+  assert.equal(await main(['apps', 'delete'], { env, cwd: dir, stdin: typing('shoP\n'), stdout: out, stderr: screen(err) }), 1);
   assert.match(err.text, /deletes shop for good/);
   assert.match(err.text, /error \[aborted\]: Not deleted: the name did not match\./);
   assert.equal(out.text, '');
   assert.ok(mock.state.apps.has(shop.app.uuid));
 
   out = sink(true);
-  assert.equal(await main(['apps', 'delete'], { env, cwd: dir, stdin: typing('shop\n'), stdout: out, stderr: sink(true) }), 0);
-  assert.equal(out.text, 'Deleting shop. Removed .cloudploy.json from this folder.\n');
+  assert.equal(await main(['apps', 'delete'], { env, cwd: dir, stdin: typing('shop\n'), stdout: out, stderr: screen(sink(true)) }), 0);
+  assert.equal(out.text, 'Deleting shop. Removed its .cloudploy.json.\n');
   assert.ok(!mock.state.apps.has(shop.app.uuid));
 
   out = sink(true);

@@ -28,6 +28,7 @@ const ROUTES = {
     'uploads_unavailable', 'managed_unavailable', 'servers_unavailable',
   ],
   'GET /v1/apps/{uuid}': [],
+  'DELETE /v1/apps/{uuid}': [...WRITE, 'app_deleting', 'deploy_in_progress', 'teardown_in_progress', 'confirm_required'],
   'POST /v1/apps/{uuid}/uploads': [...WRITE, 'app_deleting', 'spend_cap_reached', 'upload_too_large', 'invalid_size', 'uploads_unavailable'],
   'POST /v1/apps/{uuid}/deploy': [
     ...WRITE, ...BUSY, 'upload_not_found', 'upload_incomplete', 'spend_cap_reached', 'upload_expired', 'invalid_image',

@@ -102,6 +102,7 @@ export const EXPLAIN = {
   subdomain_reserved: 'That subdomain is not available.',
   subdomain_taken: 'That subdomain is not available.',
   unsupported_app: 'This app cannot be managed through the API. Use the CloudPloy console.',
+  confirm_required: 'CloudPloy needs the delete confirmed. Update the CLI (`npm i -g cloudploy@latest`) and try again.',
   app_deleting: 'The app is being deleted.',
   teardown_in_progress: 'The app is being deleted.',
   app_stopped: 'The app is stopped. Start it with `cloudploy start`, then try again.',

@@ -103,6 +103,10 @@ export class Api {
     return this.get(`/v1/apps/${enc(uuid)}`);
   }
 
+  deleteApp(uuid) {
+    return this.request('DELETE', `/v1/apps/${enc(uuid)}?confirm=true`);
+  }
+
   createApp(input) {
     return this.request('POST', '/v1/apps', input);
   }

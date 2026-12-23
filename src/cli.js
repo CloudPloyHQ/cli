@@ -13,11 +13,13 @@ import {
   readConfig,
   readLink,
   removeConfig,
+  removeLink,
   token as storedToken,
   webBase,
   writeConfig,
   writeLink,
 } from './config.js';
+import { loadEnv } from './envfile.js';
 import { CliError, UsageError, EXPLAIN } from './errors.js';
 import { Output, columns } from './output.js';
 import { collect, mb, pack } from './pack.js';
@@ -35,6 +37,9 @@ Commands:
   logout                   Forget the stored token.
   whoami                   Show the token's user and team.
   apps                     List the team's apps.
+  apps delete              Delete the linked app for good: its containers, files, custom
+                           domains and DNS records. On a terminal it asks for the app's name.
+      -y, --yes            Do not ask. Needed when there is no terminal.
   servers                  The team's servers and their ids (for --server).
   link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
   up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
@@ -82,11 +87,14 @@ Commands:
       --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
       --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
   env list                 Variable names (values are never shown).
-  env set KEY=VALUE...     Add or change variables (--secret stores them encrypted). Values may
+  env set [KEY=VALUE...]   Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
                            environment as \${{name.VAR}}, resolved at each deploy; single-quote
                            them in the shell ('DATABASE_URL=\${{db.DATABASE_URL}}').
                            Run \`cloudploy redeploy\` (or \`up\`) to deploy with them.
+      --from-file <path>   Take the variables of a .env file too: KEY=VALUE lines, quotes,
+                           # comments. A KEY=VALUE argument wins over the file. Values are
+                           never printed.
   env unset KEY...         Remove variables.
   env ls, env rm           Short for \`env list\` and \`env unset\`.
 
@@ -152,7 +160,7 @@ const COMMANDS = {
     confirm: { type: 'string' },
   },
   whoami: {},
-  apps: {},
+  apps: { yes: { type: 'boolean', short: 'y' } },
   servers: {},
   link: {},
   rollback: { detach: { type: 'boolean', short: 'd' } },
@@ -181,7 +189,7 @@ const COMMANDS = {
   deployments: { limit: { type: 'string', short: 'n' } },
   open: { console: { type: 'boolean' } },
   domains: { primary: { type: 'boolean' } },
-  env: { secret: { type: 'boolean' } },
+  env: { secret: { type: 'boolean' }, 'from-file': { type: 'string' } },
   scale: { size: { type: 'string' }, autoscale: { type: 'string' }, sleep: { type: 'string' } },
 };
 
@@ -362,7 +370,8 @@ async function whoami(ctx) {
 }
 
 async function apps(ctx) {
-  if (ctx.args.length) throw new UsageError('`cloudploy apps` takes no argument.');
+  if (ctx.args.join(' ') === 'delete') return deleteApp(ctx);
+  if (ctx.args.length || ctx.opts.yes) throw new UsageError('Use `cloudploy apps`, or `cloudploy apps delete` for the linked app (or --app <uuid>).');
   const list = await ctx.api.apps();
   ctx.out.result(
     {
@@ -392,6 +401,25 @@ async function servers(ctx) {
       ? columns(list.map((s) => [String(s.id), s.name, s.status, [s.provider, s.region].filter(Boolean).join(' '), s.instance_type ?? '', s.ip_address ?? '']))
       : 'No servers. Add one on the Servers page of the console, or deploy to CloudPloy Cloud with `cloudploy up`.',
   );
+}
+
+async function deleteApp(ctx) {
+  const { api, out, opts, stdin, stderr } = ctx;
+  if (!opts.yes && (out.json || !stdin.isTTY)) {
+    throw new UsageError('Deleting an app removes its containers, files, custom domains and DNS records for good. Pass --yes to delete it.');
+  }
+  const link = await linkedApp(ctx);
+  const app = await api.app(link.app);
+  if (!opts.yes) {
+    stderr.write(`This deletes ${app.name} for good: its containers, files, custom domains and DNS records.\n`);
+    if ((await ask('Type the app\'s name to delete it: ', { stdin, stderr })) !== app.name) {
+      throw new CliError('aborted', 'Not deleted: the name did not match.');
+    }
+  }
+  const r = await api.deleteApp(app.uuid);
+  const unlinked = Boolean(link.dir);
+  if (unlinked) await removeLink(link.dir);
+  out.result({ app: { uuid: app.uuid, name: app.name }, status: r.status, unlinked }, `Deleting ${app.name}.${unlinked ? ' Removed its .cloudploy.json.' : ''}`);
 }
 
 async function link(ctx) {
@@ -1017,6 +1045,7 @@ async function envCmd(ctx) {
   const { api, out, opts, args } = ctx;
   const [sub, ...rest] = args;
   if (!['list', 'ls', 'set', 'unset', 'rm'].includes(sub)) throw new UsageError('Use `cloudploy env list`, `env set KEY=VALUE...` or `env unset KEY...`.');
+  if (opts['from-file'] !== undefined && sub !== 'set') throw new UsageError('--from-file applies only to `cloudploy env set`.');
   const { app } = await linkedApp(ctx);
   if (sub === 'list' || sub === 'ls') {
     const keys = await api.envKeys(app);
@@ -1031,12 +1060,14 @@ async function envCmd(ctx) {
     return 0;
   }
   if (sub === 'set') {
-    if (!rest.length) throw new UsageError('`cloudploy env set KEY=VALUE...`');
-    const variables = rest.map((kv) => {
+    const pairs = opts['from-file'] === undefined ? [] : await loadEnv(ctx.cwd, opts['from-file']);
+    for (const kv of rest) {
       const i = kv.indexOf('=');
       if (i <= 0) throw new UsageError(`"${kv.split('=')[0]}" is not KEY=VALUE.`);
-      return { key: kv.slice(0, i), value: kv.slice(i + 1), is_encrypted: Boolean(opts.secret) };
-    });
+      pairs.push([kv.slice(0, i), kv.slice(i + 1)]);
+    }
+    if (!pairs.length) throw new UsageError('`cloudploy env set KEY=VALUE...`, or --from-file <path>.');
+    const variables = [...new Map(pairs)].map(([key, value]) => ({ key, value, is_encrypted: Boolean(opts.secret) }));
     const r = await api.setEnv(app, variables);
     out.result(r, `Saved (${[...r.created, ...r.updated].join(', ')}). Run \`cloudploy redeploy\` to deploy with them.`);
     return 0;

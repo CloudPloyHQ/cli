@@ -69,7 +69,7 @@ test('env set --from-file: sends the file\'s variables and never prints a value'
   const out = sink(true);
   const err = sink(true);
   assert.equal(await main(['env', 'set', '--from-file', 'conf/prod.env', 'PLAIN=from flag', 'EXTRA=1', '--secret'], { env, cwd: dir, stdout: out, stderr: err }), 0);
-  assert.equal(out.text, 'Saved (EXTRA, TOKEN, PLAIN). Run `cloudploy redeploy` to deploy with them.\n');
+  assert.equal(out.text, 'Saved (TOKEN, EXTRA, PLAIN). Run `cloudploy redeploy` to deploy with them.\n');
   assert.ok(!(out.text + err.text).includes('s3cr3t-value'));
   assert.equal(stored().TOKEN, 's3cr3t-value');
   assert.equal(stored().PLAIN, 'from flag');
