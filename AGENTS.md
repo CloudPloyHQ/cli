@@ -57,7 +57,11 @@ Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, 
 Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
 (200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
 
-Servers: `GET /v1/servers` (paged like apps).
+Servers: `GET /v1/servers` (paged like apps), `POST /v1/servers/{id}/start` and `/stop` (no body; 202 `{server_id, status}`).
+
+Also: `GET /v1/apps/{uuid}/metrics?minutes=` (Cloud apps; `{minutes, period_seconds, points}`), `GET /v1/apps/{uuid}/previews` (`{settings, data}`),
+`POST /v1/apps/{uuid}/domains/{domain}/primary` (202, no body), `DELETE /v1/databases/{public_id}?confirm_name=&unlink_apps=true`,
+`POST /v1/databases/{public_id}/stop`, `/start` and `/rotate-password` (no body; 202, the database; never a password).
 
 Databases: `GET /v1/databases` (`{data}`, no paging), `POST /v1/databases` (`{name, kind, target, server_id?, version?, memory_mb?}` → 202, the database in `creating`),
 `GET/POST /v1/databases/{public_id}/backups` (`{data, bucket, enabled, hour, retention_days}`; POST with no body backs up now),

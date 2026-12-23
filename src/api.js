@@ -204,6 +204,32 @@ export class Api {
     return this.request('POST', `/v1/databases/${enc(id)}/backups/${enc(backup)}/restore`, { confirm_name: name });
   }
 
+  deleteDatabase(id, name, unlink) {
+    const q = new URLSearchParams({ confirm_name: name });
+    if (unlink) q.set('unlink_apps', 'true');
+    return this.request('DELETE', `/v1/databases/${enc(id)}?${q}`);
+  }
+
+  databaseAction(id, action) {
+    return this.request('POST', `/v1/databases/${enc(id)}/${action}`);
+  }
+
+  serverPower(id, action) {
+    return this.request('POST', `/v1/servers/${enc(id)}/${action}`);
+  }
+
+  metrics(uuid, minutes) {
+    return this.get(`/v1/apps/${enc(uuid)}/metrics${minutes === undefined ? '' : `?minutes=${enc(minutes)}`}`);
+  }
+
+  previews(uuid) {
+    return this.get(`/v1/apps/${enc(uuid)}/previews`);
+  }
+
+  primaryDomain(uuid, domain) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}/primary`);
+  }
+
   linkDatabase(id, body) {
     return this.request('POST', `/v1/databases/${enc(id)}/links`, body);
   }

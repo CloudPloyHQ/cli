@@ -40,12 +40,19 @@ Node.js 20 or newer.
 | `cloudploy domains add <domain> [--primary]` | Adds a custom domain and prints the DNS records to create for it. With a Cloudflare connection CloudPloy creates the record itself. |
 | `cloudploy domains verify <domain>` | Checks the domain's DNS now. Exits 1 with `domain_not_verified` until it passes. |
 | `cloudploy domains rm <domain>` | Removes a custom domain. |
+| `cloudploy domains primary <domain>` | Makes a verified domain the app's address. Before it is verified: `domain_not_verified`. |
 | `cloudploy db ls` | The team's databases: name, engine, state, where each runs and its id. Needs no linked folder. |
 | `cloudploy db link <database> [--var NAME]` | Links the app to a database, by id or name. The next deploy gets the connection URL in `DATABASE_URL` (`REDIS_URL` for Redis), or in `--var NAME`, and joins the database's network. Run `cloudploy redeploy` to apply. |
 | `cloudploy db create <name> --kind <kind> (--cloud \| --server <id>) [--version v] [--memory mb]` | Creates a database: `postgres`, `mysql` or `redis`, on CloudPloy Cloud or on one of the team's servers (one of the two is needed). It starts in `creating`; `db ls` shows when it is `running`. Its password is never printed; `db link` gives the app the URL. Needs no linked folder. |
 | `cloudploy db backups ls <database>` | The database's backups, newest first: id, start, trigger, state and size. JSON adds the daily schedule (`enabled`, `hour`, `retention_days`) and the `bucket`. |
 | `cloudploy db backups run <database>` | Backs the database up now. `db backups ls` shows when it is `done`. |
 | `cloudploy db backups restore <database> <backup> --confirm <name>` | Replaces the database's data with a finished backup, in place; the data as it is now is backed up first. `--confirm` takes the database's exact name and is always needed: there is no prompt. Team owners and admins only. |
+| `cloudploy db stop <database>`, `db start <database>` | Stops a database (it keeps its data) or starts a stopped one. |
+| `cloudploy db password rotate <database>` | Gives the database a new password. Linked apps that were deployed are redeployed with it. The API never returns the password, so it is never shown. Team owners and admins only. |
+| `cloudploy db delete <database> --confirm <name> [--unlink]` | Deletes a database with its data, for good. `--confirm` takes the database's exact name and is always needed: there is no prompt. While apps are linked it also needs `--unlink`; those apps lose the variables on their next deploy. Team owners and admins only. |
+| `cloudploy servers start <id>`, `servers stop <id>` | Starts a stopped server, or stops a running one; its apps and databases are down until it is started. Only for servers CloudPloy launched (`unsupported_server` for a connected one). |
+| `cloudploy metrics [--minutes n]` | CPU and memory of a CloudPloy Cloud app as percent of its size, oldest first, for the last 15 to 1440 minutes (60 by default). An app on a server: `not_cloud`. |
+| `cloudploy previews` | The app's pull request previews: number, state, address, branch and title. JSON adds the app's preview `settings`. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set [KEY=VALUE...] [--from-file <path>] [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. `--from-file .env` takes the file's `KEY=VALUE` lines too: single and double quotes (a quoted value may span lines; `\n` in double quotes is a new line), `# comments`, `export KEY=`, and the last of a repeated key. An argument wins over the file. Values are never printed. |
 | `cloudploy env unset KEY...` | Removes variables. |
@@ -97,6 +104,10 @@ The read commands print these fields after `ok`. The CLI's tests hold the names.
 | `cloudploy env list` | `app`, `variables`, `database_keys` | `key`, `secret`, `empty`, `required` |
 | `cloudploy domains ls` | `app`, `domains`, `instructions`, `expected_a_record`, `expected_cname`, `cloudflare_connected`, `cloudflare_reconnect`, `cloudflare_reconnect_url`, `redirect_default_to_custom`, `busy`, `domain_error`, `can_manage` | Each domain and each instruction as the API returns it. |
 | `cloudploy db ls` | `databases` | Each database as the API returns it: id in public_id, name, kind, version, status and more. Never a password. |
+| `cloudploy db backups ls main` | `database`, `backups`, `bucket`, `enabled`, `hour`, `retention_days` | Each backup as the API returns it: id, trigger, format, status, sizes, times and error. |
+| `cloudploy servers` | `servers` | `id`, `name`, `hostname`, `provider`, `region`, `instance_type`, `status`, `ip_address`, `ipv6_address`, `created_at`, `provisioned_at` |
+| `cloudploy metrics` | `app`, `minutes`, `period_seconds`, `points` | `at`, `cpu_percent`, `memory_percent` |
+| `cloudploy previews` | `app`, `settings`, `previews` | `pr_number`, `app_uuid`, `name`, `url`, `status`, `deployment_status`, `branch`, `commit`, `fork`, `approved_commit`, `title`, `database_id`, `created_at` |
 | `cloudploy open` | `url`, `opened` | |
 | `cloudploy --version` | `version` | |
 
