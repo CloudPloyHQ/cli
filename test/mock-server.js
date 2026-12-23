@@ -145,6 +145,13 @@ export async function startMock() {
       const sub = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123`;
       return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: app.replicas ?? 1 } });
     }
+    if ((p = m(/^\/v1\/apps\/([^/]+)$/)) && req.method === 'DELETE') {
+      if (!state.apps.has(p[1])) return err(404, 'not_found');
+      if (url.searchParams.get('confirm') !== 'true') return err(422, 'confirm_required');
+      if ([...state.deployments.values()].some((d) => d.app_uuid === p[1] && d.status === 'queued')) return err(409, 'deploy_in_progress');
+      state.apps.delete(p[1]);
+      return send(202, { app_uuid: p[1], status: 'deleting' });
+    }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/uploads$/)) && req.method === 'POST') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
       if (state.uploadError) {
