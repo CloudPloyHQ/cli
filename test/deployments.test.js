@@ -93,3 +93,57 @@ test('deployments is in the help and the README', async () => {
   assert.match(help, /\n  deployments +The app's deploys, newest first\.\n +-n, --limit <n> /);
   assert.match(readme, /\| `cloudploy deployments \[-n <count>\]` \|/);
 });
+
+test('deployments cancel: cancels a queued deployment and prints brain\'s deployment', async () => {
+  const dir = await tree({ 'index.html': 'hi' });
+  const up = await run(['up', '--name', 'queue', '--detach'], { cwd: dir, env });
+  const app = up.last.app.uuid;
+  const dep = up.last.deployment.uuid;
+
+  const r = await run(['deployments', 'cancel', dep], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.json.length, 1);
+  assert.equal(r.last.app, app);
+  assert.equal(r.last.deployment.uuid, dep);
+  assert.equal(r.last.deployment.status, 'cancelled');
+  const sent = mock.state.requests.at(-1);
+  assert.equal(`${sent.method} ${sent.path}`, `POST /v1/apps/${app}/deployments/${dep}/cancel`);
+  assert.ok(sent.headers['idempotency-key']);
+
+  const again = await run(['deployments', 'cancel', dep], { cwd: dir, env });
+  assert.equal(again.code, 1);
+  assert.equal(again.last.error.code, 'not_queued');
+  assert.equal(again.last.error.status, 409);
+  assert.match(again.last.error.message, /already started or ended/);
+
+  const next = await run(['up', '--detach'], { cwd: dir, env });
+  const out = sink(true);
+  assert.equal(await main(['deployments', 'cancel', next.last.deployment.uuid], { env, cwd: dir, stdout: out, stderr: sink(true) }), 0);
+  assert.equal(out.text, `Cancelled deployment ${next.last.deployment.uuid}.\n`);
+
+  const gone = await run(['deployments', 'cancel', '00000000-0000-4000-8000-000000000000'], { cwd: dir, env });
+  assert.equal(gone.code, 1);
+  assert.equal(gone.last.error.code, 'not_found');
+  assert.equal(gone.last.error.message, 'No deployment 00000000-0000-4000-8000-000000000000 on this app. `cloudploy deployments` lists them.');
+
+  const move = await run(['up', '--detach'], { cwd: dir, env });
+  mock.state.deployments.get(move.last.deployment.uuid).type = 'resize';
+  const fixed = await run(['deployments', 'cancel', move.last.deployment.uuid, '--app', app], { cwd: await tree({ 'a.txt': 'a' }), env });
+  assert.equal(fixed.code, 1);
+  assert.equal(fixed.last.error.code, 'not_cancellable');
+});
+
+test('deployments cancel: usage errors send nothing; help and README', async () => {
+  const dir = await tree({ 'a.txt': 'a' });
+  const sent = mock.state.requests.length;
+  for (const args of [['cancel'], ['cancel', 'a', 'b'], ['cancel', 'a', '--limit', '2'], ['stop', 'a']]) {
+    const bad = await run(['deployments', ...args], { cwd: dir, env });
+    assert.equal(bad.code, 2, args.join(' '));
+    assert.equal(bad.last.error.code, 'usage');
+  }
+  assert.equal(mock.state.requests.length, sent);
+  assert.equal((await run(['deployments', 'cancel', 'x'], { cwd: dir, env })).last.error.code, 'not_linked');
+  const { help, readme } = await docs();
+  assert.match(help, /\n  deployments cancel <uuid> +Cancel a deployment that has not started/);
+  assert.ok(readme.includes('| `cloudploy deployments cancel <uuid>` |'));
+});
