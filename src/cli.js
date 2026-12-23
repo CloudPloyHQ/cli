@@ -95,6 +95,7 @@ Commands:
                            (--primary: make it the primary domain once verified).
   domains verify <domain>  Check the domain's DNS now. Exits 1 until it is verified.
   domains rm <domain>      Remove a custom domain.
+  domains primary <domain>  Make a verified domain the app's address.
 
   db ls                    The team's databases.
   db create <name>         Create a database. It starts in creating; \`db ls\` shows when it runs.
@@ -112,6 +113,21 @@ Commands:
                            Replace the database's data with a finished backup (its id from
                            \`db backups ls\`). The data as it is now is backed up first.
       --confirm <name>     The database's exact name. Needed; there is no prompt.
+  db stop <database>       Stop a database. It keeps its data.
+  db start <database>      Start a stopped database.
+  db password rotate <database>
+                           Give the database a new password. Linked apps that were deployed
+                           are redeployed with it. The password is never shown.
+  db delete <database>     Delete a database with its data, for good.
+      --confirm <name>     The database's exact name. Needed; there is no prompt.
+      --unlink             Also remove its links to apps (needed while apps are linked).
+
+  servers start <id>       Start a stopped server (ids: \`cloudploy servers\`).
+  servers stop <id>        Stop a running server. Its apps and databases are down until it
+                           is started.
+  metrics                  CPU and memory of a CloudPloy Cloud app, as percent of its size.
+      --minutes <n>        The window, 15 to 1440 minutes (default 60).
+  previews                 The app's pull request previews and its preview settings.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -150,6 +166,7 @@ const COMMANDS = {
     version: { type: 'string' },
     memory: { type: 'string' },
     confirm: { type: 'string' },
+    unlink: { type: 'boolean' },
   },
   whoami: {},
   apps: {},
@@ -179,6 +196,8 @@ const COMMANDS = {
   start: {},
   status: {},
   deployments: { limit: { type: 'string', short: 'n' } },
+  metrics: { minutes: { type: 'string' } },
+  previews: {},
   open: { console: { type: 'boolean' } },
   domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' } },
@@ -255,6 +274,8 @@ export async function main(argv, io = {}) {
       start: (c) => power(c, 'start'),
       status,
       deployments,
+      metrics,
+      previews,
       open,
       domains,
       env: envCmd,
@@ -383,8 +404,28 @@ async function apps(ctx) {
   );
 }
 
+const SERVER_POWER = {
+  start: 'Starting server {id}. `cloudploy servers` shows when it is running.',
+  stop: 'Stopping server {id}. Its apps and databases are down until `cloudploy servers start {id}`.',
+};
+const SERVER_REFUSED = {
+  not_found: EXPLAIN.server_not_found,
+  not_stopped: 'The server is not stopped, so there is nothing to start. `cloudploy servers` shows its state.',
+};
+
 async function servers(ctx) {
-  if (ctx.args.length && ctx.args.join(' ') !== 'ls') throw new UsageError('`cloudploy servers` takes no argument.');
+  const [sub, id, ...rest] = ctx.args;
+  if (sub === 'start' || sub === 'stop') {
+    if (!/^\d+$/.test(id ?? '') || rest.length) throw new UsageError(`\`cloudploy servers ${sub}\` takes one server id, a number from \`cloudploy servers\`.`);
+    try {
+      ctx.out.result(await ctx.api.serverPower(id, sub), SERVER_POWER[sub].replaceAll('{id}', id));
+    } catch (e) {
+      e.message = SERVER_REFUSED[e.code] ?? e.message;
+      throw e;
+    }
+    return;
+  }
+  if (ctx.args.length && ctx.args.join(' ') !== 'ls') throw new UsageError('Use `cloudploy servers`, `servers start <id>` or `servers stop <id>`.');
   const list = await ctx.api.servers();
   ctx.out.result(
     { servers: list },
@@ -648,7 +689,25 @@ const DB = {
   'backups ls': { args: 1, opts: [], usage: '`cloudploy db backups ls` takes one database: its id or name.' },
   'backups run': { args: 1, opts: [], usage: '`cloudploy db backups run` takes one database: its id or name.' },
   'backups restore': { args: 2, opts: ['confirm'], usage: '`cloudploy db backups restore` takes a database (its id or name) and a backup id.' },
+  stop: { args: 1, opts: [], usage: '`cloudploy db stop` takes one database: its id or name.' },
+  start: { args: 1, opts: [], usage: '`cloudploy db start` takes one database: its id or name.' },
+  'password rotate': { args: 1, opts: [], usage: '`cloudploy db password rotate` takes one database: its id or name.' },
+  delete: { args: 1, opts: ['confirm', 'unlink'], usage: '`cloudploy db delete` takes one database: its id or name.' },
 };
+const DB_ACTION = {
+  stop: ['stop', 'Stopping {name}. Linked apps cannot reach it until `cloudploy db start {name}`.'],
+  start: ['start', 'Starting {name}. Check `cloudploy db ls` until its status is running.'],
+  'password rotate': ['rotate-password', 'Rotating the password of {name}. Linked apps that were deployed are redeployed with the new one. The password is never shown.'],
+};
+
+async function named(found, call) {
+  try {
+    return await call();
+  } catch (e) {
+    if (e.code === 'confirm_name_required') e.message = `Pass the database's exact name: --confirm ${found.name}.`;
+    throw e;
+  }
+}
 
 async function findDatabase(api, want) {
   const w = want.toLowerCase();
@@ -664,11 +723,11 @@ async function findDatabase(api, want) {
 
 async function db(ctx) {
   const { api, out, opts, args } = ctx;
-  const words = args[0] === 'backups' ? 2 : 1;
+  const words = args[0] === 'backups' || args[0] === 'password' ? 2 : 1;
   const sub = args.slice(0, words).join(' ').replace(/^list$/, 'ls');
   const rest = args.slice(words);
   if (!Object.hasOwn(DB, sub)) {
-    throw new UsageError('Use `cloudploy db ls`, `db create <name>`, `db link <database>` or `db backups ls|run|restore <database>`.');
+    throw new UsageError('Use `cloudploy db ls`, `db create <name>`, `db link`, `db stop`, `db start`, `db password rotate`, `db delete` or `db backups ls|run|restore`, each with a database.');
   }
   if (rest.length !== DB[sub].args) throw new UsageError(DB[sub].usage);
   const stray = Object.keys(COMMANDS.db).find((o) => opts[o] !== undefined && !DB[sub].opts.includes(o));
@@ -713,15 +772,20 @@ async function db(ctx) {
     if (!/^\d+$/.test(rest[1])) throw new UsageError('The backup is its id, a number from `cloudploy db backups ls`.');
     if (!opts.confirm) throw new UsageError('A restore replaces the database\'s data with the backup. Pass --confirm <the database\'s name> to go ahead.');
   }
+  if (sub === 'delete' && !opts.confirm) throw new UsageError('A delete removes the database and its data for good. Pass --confirm <the database\'s name> to go ahead.');
   const found = await findDatabase(api, rest[0]);
+  if (sub === 'delete') {
+    const database = await named(found, () => api.deleteDatabase(found.public_id, opts.confirm, opts.unlink));
+    out.result({ database }, `Deleting ${database.name} with its data.`);
+    return;
+  }
+  if (DB_ACTION[sub]) {
+    const [action, says] = DB_ACTION[sub];
+    out.result({ database: await api.databaseAction(found.public_id, action) }, says.replaceAll('{name}', found.name));
+    return;
+  }
   if (sub === 'backups restore') {
-    let database;
-    try {
-      database = await api.restoreBackup(found.public_id, rest[1], opts.confirm);
-    } catch (e) {
-      if (e.code === 'confirm_name_required') e.message = `Pass the database's exact name: --confirm ${found.name}.`;
-      throw e;
-    }
+    const database = await named(found, () => api.restoreBackup(found.public_id, rest[1], opts.confirm));
     const next = 'A backup of the data as it is now is taken first. Check `cloudploy db ls` until its status is running.';
     out.result({ database, backup: Number(rest[1]), next }, `Restoring ${database.name} from backup ${rest[1]}. ${next}`);
     return;
@@ -876,6 +940,34 @@ async function deployments(ctx) {
   );
 }
 
+async function metrics(ctx) {
+  const { api, out, opts, args } = ctx;
+  const minutes = Number(opts.minutes ?? 60);
+  if (args.length) throw new UsageError('`cloudploy metrics` takes no argument.');
+  if (!Number.isInteger(minutes) || minutes < 15 || minutes > 1440) throw new UsageError('--minutes is 15 to 1440.');
+  const { app } = await linkedApp(ctx);
+  const r = await api.metrics(app, opts.minutes);
+  const pct = (n) => (n === null ? '-' : `${n.toFixed(1)}%`);
+  out.result(
+    { app, ...r },
+    r.points.length
+      ? columns(r.points.map((p) => [p.at, `cpu ${pct(p.cpu_percent)}`, `memory ${pct(p.memory_percent)}`]))
+      : `No metrics yet for the last ${r.minutes} minutes.`,
+  );
+}
+
+async function previews(ctx) {
+  if (ctx.args.length && ctx.args.join(' ') !== 'ls') throw new UsageError('`cloudploy previews` takes no argument.');
+  const { app } = await linkedApp(ctx);
+  const { settings, data } = await ctx.api.previews(app);
+  ctx.out.result(
+    { app, settings, previews: data },
+    data.length
+      ? columns(data.map((p) => [`#${p.pr_number}`, p.status, p.url ?? '', p.branch ?? '', p.title ?? '']))
+      : `No previews. Pull request previews are ${settings.enabled ? 'on' : 'off'} for this app.`,
+  );
+}
+
 function launch(url) {
   const [cmd, argv] =
     process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
@@ -963,8 +1055,8 @@ async function domains(ctx) {
   const [sub, domain, ...rest] = args;
   const lists = sub === 'ls' || sub === 'list';
   const removes = sub === 'rm' || sub === 'remove';
-  if (!lists && !removes && sub !== 'add' && sub !== 'verify') {
-    throw new UsageError('Use `cloudploy domains ls`, `domains add <domain>`, `domains verify <domain>` or `domains rm <domain>`.');
+  if (!lists && !removes && !['add', 'verify', 'primary'].includes(sub)) {
+    throw new UsageError('Use `cloudploy domains ls`, `domains add <domain>`, `domains verify <domain>`, `domains primary <domain>` or `domains rm <domain>`.');
   }
   if (lists ? domain !== undefined : !domain || rest.length) {
     throw new UsageError(lists ? '`cloudploy domains ls` takes no argument.' : `\`cloudploy domains ${sub}\` takes one domain.`);
@@ -1007,6 +1099,11 @@ async function domains(ctx) {
     }
     const next = `${r.domain} is verified. CloudPloy routes it and orders its certificate in a few minutes. Check \`cloudploy domains ls\`.`;
     out.result({ app, ...r, next }, next);
+    return;
+  }
+  if (sub === 'primary') {
+    await api.primaryDomain(app, domain);
+    out.result({ app, domain, primary: true }, `${domain} is now the primary domain. CloudPloy applies it in a minute or two.`);
     return;
   }
   const r = await api.removeDomain(app, domain);

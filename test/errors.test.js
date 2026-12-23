@@ -60,6 +60,22 @@ const ROUTES = {
   'DELETE /v1/apps/{uuid}/domains/{domain}': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'primary_domain'],
   'GET /v1/databases': ['project_not_found', 'environment_not_found', 'databases_not_enabled'],
   'GET /v1/servers': ['invalid_cursor'],
+  'POST /v1/servers/{id}/start': [
+    ...WRITE, 'insufficient_credits', 'server_provisioning', 'operation_in_progress', 'server_terminated', 'not_stopped',
+    'spend_cap_reached', 'unsupported_server', 'provisioning_credits_disabled',
+  ],
+  'POST /v1/servers/{id}/stop': [...WRITE, 'server_provisioning', 'operation_in_progress', 'server_terminated', 'not_running', 'unsupported_server'],
+  'GET /v1/apps/{uuid}/metrics': ['not_cloud', 'metrics_unavailable'],
+  'GET /v1/apps/{uuid}/previews': ['previews_not_enabled'],
+  'POST /v1/apps/{uuid}/domains/{domain}/primary': [...WRITE, 'domain_not_found', 'teardown_in_progress', 'domain_not_verified'],
+  'DELETE /v1/databases/{id}': [...WRITE, 'databases_not_enabled', 'database_linked', 'used_by_app', 'database_operation_in_progress', 'confirm_name_required'],
+  'POST /v1/databases/{id}/stop|start': [
+    ...WRITE, 'databases_not_enabled', 'database_busy', 'database_already_stopped', 'database_stopped', 'database_not_stopped',
+    'server_unavailable', 'database_operation_in_progress', 'spend_cap_reached',
+  ],
+  'POST /v1/databases/{id}/rotate-password': [
+    ...WRITE, 'databases_not_enabled', 'rotate_not_enabled', 'database_not_running', 'server_unavailable', 'database_operation_in_progress', 'unavailable',
+  ],
   'POST /v1/databases': [
     ...WRITE, 'server_not_found', 'project_not_found', 'environment_not_found', 'databases_not_enabled', 'database_limit_reached',
     'server_database_limit_reached', 'spend_cap_reached', 'invalid_name', 'name_taken', 'invalid_kind', 'invalid_version',
