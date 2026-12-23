@@ -30,7 +30,8 @@ Usage: cloudploy <command> [options]
 
 Commands:
   login                    Store an API token (made under Settings > API tokens in the console).
-                           Reads the token from stdin when stdin is not a terminal.
+                           Reads the token from stdin when stdin is not a terminal; asks
+                           for it only on a terminal without --json.
   logout                   Forget the stored token.
   whoami                   Show the token's user and team.
   apps                     List the team's apps.
@@ -291,13 +292,13 @@ function brief(app) {
 async function login(ctx) {
   const { out, stdin, stderr, api } = ctx;
   let token;
-  if (stdin.isTTY) {
+  if (!stdin.isTTY) {
+    token = (await readAll(stdin)).trim();
+  } else if (!out.json) {
     stderr.write(`Make an API token in the CloudPloy console under Settings > API tokens\n(${webBase(ctx.env)}; tick "Allow changes" so it can deploy), then paste it here.\n`);
     token = await ask('Token: ', { stdin, stderr, hidden: true });
-  } else {
-    token = (await readAll(stdin)).trim();
   }
-  if (!token) throw new UsageError('No token given. Paste one, or pipe it: `printf %s "$TOKEN" | cloudploy login`.');
+  if (!token) throw new UsageError('No token on stdin. Pipe one: `printf %s "$TOKEN" | cloudploy login`. Or set CLOUDPLOY_TOKEN and skip `cloudploy login`.');
   if (!/^cpo?_\S+$/.test(token)) {
     throw new CliError('invalid_token', 'That is not a CloudPloy API token (they start with cp_). Make one under Settings > API tokens.');
   }

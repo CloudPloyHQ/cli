@@ -18,6 +18,11 @@ not a terminal is part of the contract.
 Plain ESM JavaScript, no build step. One dependency (`ignore`). Keep it that way unless a
 dependency saves real code.
 
+A read command's JSON fields are a contract: the table under "JSON output" in the README lists them and
+`test/contract.test.js` checks every row, with `--json` on a terminal and without one. A new read
+command gets a row. No command may wait for an answer when stdin is not a terminal or the output
+is JSON: fail with a usage error (exit 2) that names the argument or flag to pass.
+
 ## Dev commands
 
 Use the native Node (`PATH=~/.local/t3-bin:$PATH`), not `/usr/local/bin/node`.

@@ -62,6 +62,10 @@ script, use `--detach` and then poll `cloudploy status` until `latest_deployment
 `failed` or `cancelled`. Or pass `--timeout <seconds>`: when the deploy outlasts it the command exits 1
 with `deploy_timeout` and the deployment's uuid. The deploy keeps running.
 
+No command waits for an answer when stdin is not a terminal or the output is JSON. `link` takes the
+app as an argument, and `login` reads the token from stdin. With `CLOUDPLOY_TOKEN` set there is no
+need for `login` or a config file at all. The CLI prints no colours, so `NO_COLOR` needs no setting.
+
 ## JSON output
 
 With `--json`, or whenever stdout is not a terminal:
@@ -72,6 +76,35 @@ With `--json`, or whenever stdout is not a terminal:
   with a non-zero exit (1, or 2 for a usage error). `code` is brain's own error code.
 
 Progress notes and warnings go to stderr.
+
+The read commands print these fields after `ok`. The CLI's tests hold the names.
+
+| Command | Result fields | Fields of each item (`status`: of `app`; `logs`: of each log line) |
+|---|---|---|
+| `cloudploy whoami` | `user`, `team`, `token_source`, `api` | The user's name and email; the team's id, name and slug. |
+| `cloudploy apps` | `apps` | `uuid`, `name`, `type`, `status`, `url`, `target`, `server_id`, `last_deployed_at` |
+| `cloudploy status` | `app`, `latest_deployment`, `console_url` | `uuid`, `name`, `type`, `status`, `url`, `server_id`, `replicas`, `last_deployed_at` |
+| `cloudploy deployments` | `app`, `deployments` | `uuid`, `app_uuid`, `upload_id`, `status`, `type`, `branch`, `commit_hash`, `commit_message`, `created_at`, `started_at`, `finished_at`, `duration`, `author` |
+| `cloudploy logs` | `app`, `running` | `at`, `line` |
+| `cloudploy logs --build` | `deployment` | `deployment`, `seq`, `step`, `stream`, `at`, `line` |
+| `cloudploy env list` | `app`, `variables`, `database_keys` | `key`, `secret`, `empty`, `required` |
+| `cloudploy domains ls` | `app`, `domains`, `instructions`, `expected_a_record`, `expected_cname`, `cloudflare_connected`, `cloudflare_reconnect`, `cloudflare_reconnect_url`, `redirect_default_to_custom`, `busy`, `domain_error`, `can_manage` | Each domain and each instruction as the API returns it. |
+| `cloudploy db ls` | `databases` | Each database as the API returns it: id in public_id, name, kind, version, status and more. Never a password. |
+| `cloudploy open` | `url`, `opened` | |
+| `cloudploy --version` | `version` | |
+
+`app` is the app's uuid, except in `status`. `latest_deployment` in `status` has `uuid`, `status`,
+`created_at`, `finished_at` and `commit_message`, or is null before the first deploy. A deployment's
+`status` is `queued`, `running`, `success`, `failed` or `cancelled`.
+
+## Exit codes
+
+| Code | When |
+|---|---|
+| 0 | The command did what was asked. |
+| 1 | CloudPloy refused, or the work failed. `error.code` is the API's code (`invalid_token`, `forbidden`, `deploy_in_progress`, ...) or one of the CLI's: `not_logged_in`, `not_linked`, `network_error`, `upload_failed`, `deploy_failed`, `deploy_timeout`, `domain_not_verified`. |
+| 2 | The command line is wrong (`usage`): an unknown option, a missing argument, or an answer the CLI would have to ask for with no terminal. Nothing was changed. |
+| 130 | Stopped with Ctrl-C during `up`. |
 
 ## Retries
 
