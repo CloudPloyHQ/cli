@@ -24,16 +24,26 @@ after(() => mock.close());
 
 const readme = () => readFile(new URL('../README.md', import.meta.url), 'utf8');
 const ticked = (cell) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-const NESTED = { apps: (r) => r.apps[0], status: (r) => r.app, deployments: (r) => r.deployments[0], 'env list': (r) => r.variables[0] };
+const NESTED = { metrics: (r) => r.points[0], previews: (r) => r.previews[0], servers: (r) => r.servers[0], apps: (r) => r.apps[0], status: (r) => r.app, deployments: (r) => r.deployments[0], 'env list': (r) => r.variables[0] };
 
 test('every read command prints the fields the README promises, with --json on a terminal and without one', async () => {
   mock.state.databases.set('ab12cd34', { public_id: 'ab12cd34', name: 'main', kind: 'postgres', version: '17', status: 'running', server_name: 'CloudPloy Cloud', links: [] });
   await run(['env', 'set', 'A=1'], { cwd: dir, env });
+  mock.state.metrics = [{ at: '2026-12-09T13:00:00Z', cpu_percent: 12.5, memory_percent: 40 }];
+  mock.state.previews = [{
+    of: uuid, pr_number: 7, app_uuid: null, name: 'shop-pr-7', url: null, status: 'waiting', deployment_status: null, branch: 'fix', commit: 'abc1234',
+    fork: true, approved_commit: null, title: 'Fix', database_id: null, created_at: '2026-12-09T13:00:00Z',
+  }];
+  mock.state.servers = [{
+    id: 7, name: 'box', hostname: 'box.example.com', provider: 'aws', region: 'us-east-2', instance_type: 't4g.small', status: 'running',
+    ip_address: '203.0.113.7', ipv6_address: null, created_at: '2026-12-09T13:00:00Z', provisioned_at: '2026-12-09T13:05:00Z',
+  }];
   const section = (await readme()).split('## JSON output')[1].split('\n## ')[0];
   const rows = section.split('\n').filter((l) => l.startsWith('| `cloudploy ')).map((l) => l.split(' | ').map((c) => c.replace(/^\| | \|$/g, '')));
   assert.deepEqual(rows.map((r) => ticked(r[0])[0]), [
     'cloudploy whoami', 'cloudploy apps', 'cloudploy status', 'cloudploy deployments', 'cloudploy logs', 'cloudploy logs --build',
-    'cloudploy env list', 'cloudploy domains ls', 'cloudploy db ls', 'cloudploy open', 'cloudploy --version',
+    'cloudploy env list', 'cloudploy domains ls', 'cloudploy db ls', 'cloudploy db backups ls main', 'cloudploy servers', 'cloudploy metrics',
+    'cloudploy previews', 'cloudploy open', 'cloudploy --version',
   ]);
   for (const [command, fields, item] of rows) {
     const name = ticked(command)[0].replace('cloudploy ', '');
@@ -58,6 +68,8 @@ const COMMANDS = [
   ['whoami'], ['apps'], ['up'], ['up', '--image', 'nginx:1.27'], ['redeploy'], ['rollback'], ['logs'], ['logs', '--build'], ['restart'], ['stop'], ['start'],
   ['status'], ['deployments'], ['open'], ['open', '--console'], ['scale', '2'], ['env', 'list'], ['env', 'set', 'A=1'], ['env', 'unset', 'A'],
   ['domains', 'ls'], ['domains', 'add', 'a.example.com'], ['domains', 'verify', 'example.com'], ['domains', 'rm', 'example.com'], ['db', 'ls'], ['db', 'link', 'main'],
+  ['domains', 'primary', 'example.com'], ['db', 'delete', 'main', '--confirm', 'main'], ['db', 'stop', 'main'], ['db', 'start', 'main'],
+  ['db', 'password', 'rotate', 'main'], ['servers'], ['servers', 'start', '7'], ['servers', 'stop', '7'], ['metrics'], ['previews'],
 ];
 
 test('every command: a refusal is one JSON error with brain\'s code and exit 1, with no terminal and nothing asked', async () => {

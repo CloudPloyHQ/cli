@@ -17,6 +17,8 @@ export async function startMock() {
     backups: new Map(),
     restoreBodies: [],
     servers: [],
+    metrics: [],
+    previews: [],
     linkBodies: [],
     lastUpload: new Map(),
     env: new Map(),
@@ -316,7 +318,7 @@ export async function startMock() {
       const lines = state.runtime.filter((l) => !since || Date.parse(l.at) > Date.parse(since));
       return send(200, { running: true, lines: lines.slice(-Number(url.searchParams.get('lines') ?? 100)) });
     }
-    if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify)?)?$/))) {
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify|\/primary)?)?$/))) {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
       const host = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123.cloudploy-apps.link`;
@@ -373,6 +375,11 @@ export async function startMock() {
       }
       const d = state.domains.get(decodeURIComponent(p[2] ?? ''));
       if (!d || d.app !== p[1]) return err(404, 'domain_not_found');
+      if (p[3] === '/primary' && req.method === 'POST') {
+        if (d.status !== 'active') return err(422, 'domain_not_verified');
+        for (const x of mine()) x.is_primary = x === d;
+        return send(202);
+      }
       if (p[3] && req.method === 'POST') {
         if (state.dnsOk) d.status = 'active';
         return send(200, {
@@ -465,6 +472,46 @@ export async function startMock() {
       const from = Number(url.searchParams.get('cursor') ?? 0);
       const to = from + Math.min(state.pageSize, Number(url.searchParams.get('limit') ?? 50));
       return send(200, { data: state.servers.slice(from, to), next_cursor: to < state.servers.length ? String(to) : null });
+    }
+    if ((p = m(/^\/v1\/databases\/([^/]+)$/)) && req.method === 'DELETE') {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      if (url.searchParams.get('confirm_name') !== d.name) return err(422, 'confirm_name_required');
+      if (d.links.length && url.searchParams.get('unlink_apps') !== 'true') return err(409, 'database_linked');
+      Object.assign(d, { status: 'deleting', links: [] });
+      return send(202, d);
+    }
+    if ((p = m(/^\/v1\/databases\/([^/]+)\/(stop|start|rotate-password)$/)) && req.method === 'POST') {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      if (p[2] === 'stop' && d.status === 'stopped') return err(409, 'database_already_stopped');
+      if (p[2] === 'start' && d.status !== 'stopped') return err(409, 'database_not_stopped');
+      if (p[2] === 'rotate-password' && d.status !== 'running') return err(409, 'database_not_running');
+      if (p[2] !== 'rotate-password') d.status = p[2] === 'stop' ? 'stopped' : 'running';
+      return send(202, { ...d, operation: p[2].replace('-', '_') });
+    }
+    if ((p = m(/^\/v1\/servers\/([^/]+)\/(start|stop)$/)) && req.method === 'POST') {
+      const s = state.servers.find((x) => String(x.id) === p[1]);
+      if (!s) return err(404, 'not_found');
+      if (!s.provider) return err(422, 'unsupported_server');
+      if (p[2] === 'start' && s.status !== 'stopped') return err(409, 'not_stopped');
+      if (p[2] === 'stop' && s.status !== 'running') return err(409, 'not_running');
+      s.status = p[2] === 'start' ? 'running' : 'stopped';
+      return send(202, { server_id: s.id, status: p[2] === 'start' ? 'starting' : 'stopping' });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/metrics$/)) && req.method === 'GET') {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      if (app.server_id !== null) return err(409, 'not_cloud');
+      const minutes = Number(url.searchParams.get('minutes') ?? 60);
+      return send(200, { minutes, period_seconds: minutes <= 180 ? 60 : 300, points: state.metrics });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/previews$/)) && req.method === 'GET') {
+      if (!state.apps.has(p[1])) return err(404, 'not_found');
+      return send(200, {
+        settings: { enabled: state.previews.length > 0, database: 'none', variables: [], per_app: 5, per_team: 20 },
+        data: state.previews.filter((v) => v.of === p[1]).map(({ of: _of, ...v }) => v),
+      });
     }
     if ((p = m(/^\/v1\/databases\/([^/]+)\/links$/)) && req.method === 'POST') {
       const d = state.databases.get(p[1]);
