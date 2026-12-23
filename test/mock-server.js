@@ -13,6 +13,10 @@ export async function startMock() {
     uploads: new Map(),
     deployments: new Map(),
     databases: new Map(),
+    databaseBodies: [],
+    backups: new Map(),
+    restoreBodies: [],
+    servers: [],
     linkBodies: [],
     lastUpload: new Map(),
     env: new Map(),
@@ -401,6 +405,56 @@ export async function startMock() {
       }
     }
     if (req.method === 'GET' && path === '/v1/databases') return send(200, { data: [...state.databases.values()] });
+    if (req.method === 'POST' && path === '/v1/databases') {
+      state.databaseBodies.push(body);
+      const versions = { postgres: ['17', '16'], mysql: ['8.4'], redis: ['8'] }[body.kind];
+      if (!versions) return err(422, 'invalid_kind');
+      if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/.test(body.name ?? '')) return err(422, 'invalid_name');
+      if ([...state.databases.values()].some((d) => d.name.toLowerCase() === body.name.toLowerCase())) return err(422, 'name_taken');
+      if (!versions.includes(body.version ?? versions[0])) return err(422, 'invalid_version');
+      if (![256, 512, 1024, 2048].includes(body.memory_mb ?? 512)) return err(422, 'invalid_memory');
+      const cloud = body.target === 'cloud';
+      if (cloud ? body.server_id !== undefined : body.target && body.target !== 'server') return err(422, 'invalid_target');
+      if (!cloud && body.server_id === undefined) return err(422, 'server_id_required');
+      if (!cloud && body.server_id !== 7) return err(404, 'server_not_found');
+      const public_id = randomUUID().slice(0, 8);
+      const d = {
+        id: state.databases.size + 1, public_id, name: body.name, kind: body.kind, version: body.version ?? versions[0], status: 'creating',
+        operation: 'create', memory_mb: body.memory_mb ?? 512, target: cloud ? 'cloud' : 'server', server_id: cloud ? null : 7,
+        server_name: cloud ? 'CloudPloy Cloud' : 'box', cloud, host: `db-${public_id}`, port: 5432, links: [], created_at: '2026-12-09T13:00:00Z',
+      };
+      state.databases.set(public_id, d);
+      return send(202, d);
+    }
+    if ((p = m(/^\/v1\/databases\/([^/]+)\/backups(?:\/([^/]+)\/restore)?$/))) {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      const mine = state.backups.get(p[1]) ?? [];
+      const listed = () => ({ data: [...mine].reverse(), bucket: mine.length ? 'cloudploy-backups-test' : null, enabled: true, hour: 3, retention_days: 7 });
+      if (!p[2] && req.method === 'GET') return send(200, listed());
+      if (req.method === 'POST' && d.status !== 'running') return err(409, 'database_not_running');
+      if (!p[2] && req.method === 'POST') {
+        if (mine.filter((b) => b.trigger === 'manual').length >= 3) return send(429, { error: 'too_many_backups_today' }, { 'retry-after': '3600' });
+        mine.push({ id: 100 + mine.length, trigger: 'manual', format: 'dump', status: 'running', size_bytes: null, files_size_bytes: null,
+          started_at: '2026-12-09T13:00:00Z', finished_at: null, expires_at: null, error: null });
+        state.backups.set(p[1], mine);
+        return send(202, listed());
+      }
+      if (p[2] && req.method === 'POST') {
+        state.restoreBodies.push(body);
+        if (!/^\d+$/.test(p[2])) return err(400, 'invalid_request');
+        if (body.confirm_name !== d.name) return err(422, 'confirm_name_required');
+        const b = mine.find((x) => String(x.id) === p[2]);
+        if (!b) return err(404, 'backup_not_found');
+        if (b.status !== 'done') return err(409, 'backup_not_ready');
+        return send(202, { ...d, operation: 'restore' });
+      }
+    }
+    if (req.method === 'GET' && path === '/v1/servers') {
+      const from = Number(url.searchParams.get('cursor') ?? 0);
+      const to = from + Math.min(state.pageSize, Number(url.searchParams.get('limit') ?? 50));
+      return send(200, { data: state.servers.slice(from, to), next_cursor: to < state.servers.length ? String(to) : null });
+    }
     if ((p = m(/^\/v1\/databases\/([^/]+)\/links$/)) && req.method === 'POST') {
       const d = state.databases.get(p[1]);
       if (!d) return err(404, 'not_found');

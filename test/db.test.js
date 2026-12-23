@@ -125,7 +125,16 @@ test('db link: an unknown or ambiguous database is refused before anything is ch
 test('db: usage errors send nothing; help and README', async () => {
   const dir = await tree({ 'a.txt': 'a' });
   const before = mock.state.requests.length;
-  for (const args of [[], ['show'], ['ls', 'main'], ['link'], ['link', 'a', 'b'], ['ls', '--var', 'X']]) {
+  for (const args of [
+    [], ['show'], ['ls', 'main'], ['link'], ['link', 'a', 'b'], ['ls', '--var', 'X'],
+    ['create'], ['create', 'a', 'b', '--kind', 'postgres', '--cloud'], ['create', 'pg', '--cloud'], ['create', 'pg', '--kind', 'mongo', '--cloud'],
+    ['create', 'pg', '--kind', 'postgres'], ['create', 'pg', '--kind', 'postgres', '--cloud', '--server', '7'],
+    ['create', 'pg', '--kind', 'postgres', '--server', 'box'], ['create', 'pg', '--kind', 'postgres', '--cloud', '--memory', 'big'],
+    ['create', 'pg', '--kind', 'postgres', '--cloud', '--var', 'X'], ['ls', '--kind', 'postgres'], ['link', 'main', '--cloud'],
+    ['backups'], ['backups', 'main'], ['backups', 'ls'], ['backups', 'ls', 'a', 'b'], ['backups', 'run'], ['backups', 'prune', 'main'],
+    ['backups', 'restore', 'main'], ['backups', 'restore', 'main', '100'], ['backups', 'restore', 'main', 'latest', '--confirm', 'main'],
+    ['backups', 'ls', 'main', '--confirm', 'main'], ['backups', 'restore', 'main', '100', '--confirm', ''],
+  ]) {
     const bad = await run(['db', ...args], { cwd: dir, env });
     assert.equal(bad.code, 2, args.join(' '));
     assert.equal(bad.last.error.code, 'usage', args.join(' '));
@@ -139,4 +148,112 @@ test('db: usage errors send nothing; help and README', async () => {
   assert.ok(help.includes('--var <NAME>'));
   assert.ok(readme.includes('| `cloudploy db ls` |'));
   assert.ok(readme.includes('| `cloudploy db link <database> [--var NAME]` |'));
+  assert.match(help, /\n  db create <name> +/);
+  assert.match(help, /\n  db backups ls <database> +/);
+  assert.match(help, /\n  db backups run <database> +/);
+  assert.match(help, /\n  db backups restore <database> <backup>\n/);
+  for (const flag of ['--kind <kind>', '--memory <mb>', '--confirm <name>']) assert.ok(help.includes(flag), flag);
+  assert.ok(readme.includes('| `cloudploy db create <name> --kind <kind> (--cloud \\| --server <id>) [--version v] [--memory mb]` |'));
+  assert.ok(readme.includes('| `cloudploy db backups ls <database>` |'));
+  assert.ok(readme.includes('| `cloudploy db backups run <database>` |'));
+  assert.ok(readme.includes('| `cloudploy db backups restore <database> <backup> --confirm <name>` |'));
+});
+
+test('db create: a database on CloudPloy Cloud or a server, with no linked folder', async () => {
+  const dir = await tree({ 'a.txt': 'a' });
+  let r = await run(['db', 'create', 'orders', '--kind', 'postgres', '--cloud'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.json.length, 1);
+  assert.deepEqual(mock.state.databaseBodies.at(-1), { name: 'orders', kind: 'postgres', target: 'cloud' });
+  assert.ok(mock.state.requests.at(-1).headers['idempotency-key']);
+  assert.deepEqual(Object.keys(r.last), ['ok', 'database', 'next']);
+  assert.deepEqual(r.last.database, mock.state.databases.get(r.last.database.public_id));
+  assert.equal(r.last.database.status, 'creating');
+  assert.equal(r.last.next, 'Run `cloudploy db ls` until its status is running, then `cloudploy db link orders` in the app\'s folder.');
+
+  const out = sink(true);
+  assert.equal(await main(['db', 'create', 'jobs', '--kind', 'redis', '--server', '7', '--version', '8', '--memory', '256'], { env, cwd: dir, stdout: out, stderr: sink(true) }), 0);
+  assert.deepEqual(mock.state.databaseBodies.at(-1), { name: 'jobs', kind: 'redis', target: 'server', server_id: 7, version: '8', memory_mb: 256 });
+  assert.equal(out.text, 'Creating jobs (redis 8) on box. Run `cloudploy db ls` until its status is running, then `cloudploy db link jobs` in the app\'s folder.\n');
+
+  for (const [args, code, status] of [
+    [['orders', '--kind', 'mysql', '--cloud'], 'name_taken', 422],
+    [['pg16', '--kind', 'postgres', '--cloud', '--version', '9'], 'invalid_version', 422],
+    [['pg16', '--kind', 'postgres', '--cloud', '--memory', '300'], 'invalid_memory', 422],
+    [['pg16', '--kind', 'postgres', '--server', '8'], 'server_not_found', 404],
+    [['bad/name', '--kind', 'postgres', '--cloud'], 'invalid_name', 422],
+  ]) {
+    r = await run(['db', 'create', ...args], { cwd: dir, env });
+    assert.equal(r.code, 1, args.join(' '));
+    assert.equal(r.last.error.code, code);
+    assert.equal(r.last.error.status, status);
+    assert.doesNotMatch(r.last.error.message, /^CloudPloy answered/);
+  }
+  assert.match(r.last.error.message, /1 to 64/);
+});
+
+test('db backups: ls, run now and restore with --confirm', async () => {
+  const dir = await tree({ 'a.txt': 'a' });
+  await run(['db', 'create', 'ledger', '--kind', 'postgres', '--cloud'], { cwd: dir, env });
+  const id = mock.state.databaseBodies.length && [...mock.state.databases.values()].find((d) => d.name === 'ledger').public_id;
+
+  let r = await run(['db', 'backups', 'ls', 'ledger'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual(r.json, [{ ok: true, database: id, backups: [], bucket: null, enabled: true, hour: 3, retention_days: 7 }]);
+  const empty = sink(true);
+  assert.equal(await main(['db', 'backups', 'ls', id], { env, cwd: dir, stdout: empty, stderr: sink(true) }), 0);
+  assert.equal(empty.text, 'No backups yet. A backup runs daily at 03:00 UTC and is kept 7 days. Run one now with `cloudploy db backups run ledger`.\n');
+
+  r = await run(['db', 'backups', 'run', 'ledger'], { cwd: dir, env });
+  assert.equal(r.last.error.code, 'database_not_running');
+  assert.equal(r.code, 1);
+  mock.state.databases.get(id).status = 'running';
+  r = await run(['db', 'backups', 'run', 'Ledger'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(mock.state.requests.at(-1).path, `/v1/databases/${id}/backups`);
+  assert.deepEqual(Object.keys(r.last), ['ok', 'database', 'backups', 'bucket', 'enabled', 'hour', 'retention_days']);
+  assert.deepEqual(r.last.backups.map((b) => [b.id, b.trigger, b.status]), [[100, 'manual', 'running']]);
+  assert.deepEqual(Object.keys(r.last.backups[0]), ['id', 'trigger', 'format', 'status', 'size_bytes', 'files_size_bytes', 'started_at', 'finished_at', 'expires_at', 'error']);
+  const ran = sink(true);
+  assert.equal(await main(['db', 'backups', 'run', id], { env, cwd: dir, stdout: ran, stderr: sink(true) }), 0);
+  assert.equal(ran.text, 'Backup queued. `cloudploy db backups ls ledger` shows when it is done.\n');
+
+  r = await run(['db', 'backups', 'restore', 'ledger', '100', '--confirm', 'ledger'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.equal(r.last.error.code, 'backup_not_ready');
+  Object.assign(mock.state.backups.get(id)[0], { status: 'done', size_bytes: 2_500_000, finished_at: '2026-12-09T13:00:09Z', expires_at: '2026-12-16T13:00:00Z' });
+  mock.state.backups.get(id)[1].status = 'failed';
+  const listed = sink(true);
+  assert.equal(await main(['db', 'backups', 'ls', 'ledger'], { env, cwd: dir, stdout: listed, stderr: sink(true) }), 0);
+  assert.deepEqual(listed.text.trimEnd().split('\n'), [
+    '101  2026-12-09T13:00:00Z  manual  failed',
+    '100  2026-12-09T13:00:00Z  manual  done    2.4 MB',
+  ]);
+
+  r = await run(['db', 'backups', 'restore', 'ledger', '100', '--confirm', 'Ledger'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.equal(r.last.error.code, 'confirm_name_required');
+  assert.match(r.last.error.message, /--confirm ledger/);
+  r = await run(['db', 'backups', 'restore', 'ledger', '999', '--confirm', 'ledger'], { cwd: dir, env });
+  assert.equal(r.last.error.code, 'backup_not_found');
+  assert.equal(r.last.error.status, 404);
+
+  r = await run(['db', 'backups', 'restore', 'ledger', '100', '--confirm', 'ledger'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual(mock.state.restoreBodies.at(-1), { confirm_name: 'ledger' });
+  assert.equal(mock.state.requests.at(-1).path, `/v1/databases/${id}/backups/100/restore`);
+  assert.deepEqual(Object.keys(r.last), ['ok', 'database', 'backup', 'next']);
+  assert.equal(r.last.database.operation, 'restore');
+  assert.equal(r.last.backup, 100);
+  const done = sink(true);
+  assert.equal(await main(['db', 'backups', 'restore', id, '100', '--confirm', 'ledger'], { env, cwd: dir, stdout: done, stderr: sink(true) }), 0);
+  assert.equal(done.text, 'Restoring ledger from backup 100. A backup of the data as it is now is taken first. Check `cloudploy db ls` until its status is running.\n');
+
+  await run(['db', 'backups', 'run', 'ledger'], { cwd: dir, env });
+  r = await run(['db', 'backups', 'run', 'ledger'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.equal(r.last.error.code, 'too_many_backups_today');
+  assert.equal(r.last.error.status, 429);
+  r = await run(['db', 'backups', 'ls', 'nope'], { cwd: dir, env });
+  assert.equal(r.last.error.message, 'No database "nope" on this team. `cloudploy db ls` lists them.');
 });
