@@ -226,6 +226,18 @@ export class Api {
     return this.request('POST', `/v1/databases/${enc(id)}/${action}`);
   }
 
+  registries() {
+    return this.get('/v1/registries');
+  }
+
+  addRegistry(body) {
+    return this.request('POST', '/v1/registries', body);
+  }
+
+  removeRegistry(id) {
+    return this.request('DELETE', `/v1/registries/${enc(id)}`);
+  }
+
   serverPower(id, action) {
     return this.request('POST', `/v1/servers/${enc(id)}/${action}`);
   }

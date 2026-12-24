@@ -65,6 +65,7 @@ test('every read command prints the fields the README promises, with --json on a
 });
 
 const COMMANDS = [
+  ['registries'], ['registries', 'remove', '1'],
   ['whoami'], ['apps'], ['up'], ['up', '--image', 'nginx:1.27'], ['redeploy'], ['rollback'], ['logs'], ['logs', '--build'], ['restart'], ['stop'], ['start'],
   ['run', 'ls'],
   ['status'], ['deployments'], ['open'], ['open', '--console'], ['scale', '2'], ['env', 'list'], ['env', 'set', 'A=1'], ['env', 'unset', 'A'],

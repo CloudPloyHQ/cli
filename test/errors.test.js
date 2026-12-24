@@ -14,6 +14,12 @@ const BUSY = ['app_deleting', 'teardown_in_progress', 'deploy_in_progress'];
 
 const ROUTES = {
   'GET /v1/account': [],
+  'GET /v1/registries': ['insufficient_scope', 'forbidden', 'unavailable'],
+  'POST /v1/registries': [
+    'insufficient_scope', 'forbidden', 'invalid_registry', 'invalid_username', 'invalid_password', 'registry_auth_failed', 'registry_unreachable',
+    'too_many_registries', 'unavailable',
+  ],
+  'DELETE /v1/registries/{id}': ['insufficient_scope', 'forbidden', 'unavailable'],
   'GET /v1/apps': ['invalid_cursor', 'project_not_found', 'environment_not_found'],
   'POST /v1/apps': [
     ...WRITE, 'server_not_found', 'git_provider_not_found', 'repository_not_found', 'git_reconnect_required',
