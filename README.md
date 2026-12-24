@@ -55,12 +55,13 @@ Node.js 20 or newer.
 | `cloudploy previews` | The app's pull request previews: number, state, address, branch and title. JSON adds the app's preview `settings`. |
 | `cloudploy env list` | Variable names and flags; values are never shown. |
 | `cloudploy env set [KEY=VALUE...] [--from-file <path>] [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. `--from-file .env` takes the file's `KEY=VALUE` lines too: single and double quotes (a quoted value may span lines; `\n` in double quotes is a new line), `# comments`, `export KEY=`, and the last of a repeated key. An argument wins over the file. Values are never printed. |
+| `cloudploy env import <file> [--secret]` | Sets the variables of a `.env` file: short for `env set --from-file <file>`. |
 | `cloudploy env unset KEY...` | Removes variables. |
 | `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large, `--autoscale 1-3` runs between two counts, and `--sleep` stops an idle app until its next request. Fixed copies turn autoscaling off. |
 
 Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
 `cloudploy --help`, or `--help` after a command, prints the usage. `env ls` and `env rm` are short for
-`env list` and `env unset`.
+`env list` and `env unset`, and `app delete` is short for `apps delete`.
 
 | Variable | What it sets |
 |---|---|
