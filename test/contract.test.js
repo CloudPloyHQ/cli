@@ -70,6 +70,8 @@ const COMMANDS = [
   ['domains', 'ls'], ['domains', 'add', 'a.example.com'], ['domains', 'verify', 'example.com'], ['domains', 'rm', 'example.com'], ['db', 'ls'], ['db', 'link', 'main'],
   ['domains', 'primary', 'example.com'], ['db', 'delete', 'main', '--confirm', 'main'], ['db', 'stop', 'main'], ['db', 'start', 'main'],
   ['db', 'password', 'rotate', 'main'], ['servers'], ['servers', 'start', '7'], ['servers', 'stop', '7'], ['metrics'], ['previews'],
+  ['alerts', 'channels'], ['alerts', 'channels', 'add', 'slack', 'https://hooks.slack.com/services/a'], ['alerts', 'channels', 'test', 'ch_1'],
+  ['alerts', 'channels', 'remove', 'ch_1'],
 ];
 
 test('every command: a refusal is one JSON error with brain\'s code and exit 1, with no terminal and nothing asked', async () => {

@@ -136,6 +136,16 @@ Commands:
   metrics                  CPU and memory of a CloudPloy Cloud app, as percent of its size.
       --minutes <n>        The window, 15 to 1440 minutes (default 60).
   previews                 The app's pull request previews and its preview settings.
+  alerts channels          The team's alert channels: Slack, Discord and webhook endpoints that
+                           get the alerts the team's email gets.
+  alerts channels add <kind> <url>
+                           Add a channel: slack, discord or webhook, with its https:// address.
+                           A webhook's signing secret is printed once.
+      --name <name>        Shown in lists and emails (default: Slack, Discord or Webhook).
+      --types <a,b>        Only these alert types: deploy_failed, app_down, server_unreachable,
+                           backup_failed, certificate_failed, disk_nearly_full (default: all).
+  alerts channels test <id>    Send a test message. Exits 1 when it does not arrive.
+  alerts channels remove <id>  Remove a channel. Email alerts are not affected.
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -210,6 +220,7 @@ const COMMANDS = {
   domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' }, 'from-file': { type: 'string' } },
   scale: { size: { type: 'string' }, autoscale: { type: 'string' }, sleep: { type: 'string' } },
+  alerts: { name: { type: 'string' }, types: { type: 'string' } },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -287,6 +298,7 @@ export async function main(argv, io = {}) {
       open,
       domains,
       env: envCmd,
+      alerts,
     }[cmd];
     return (await run(ctx)) ?? 0;
   } catch (e) {
@@ -994,6 +1006,52 @@ async function previews(ctx) {
       ? columns(data.map((p) => [`#${p.pr_number}`, p.status, p.url ?? '', p.branch ?? '', p.title ?? '']))
       : `No previews. Pull request previews are ${settings.enabled ? 'on' : 'off'} for this app.`,
   );
+}
+
+const CHANNELS = {
+  ls: { args: 0, usage: '`cloudploy alerts channels` takes no argument.' },
+  add: { args: 2, usage: '`cloudploy alerts channels add <kind> <url>` takes slack, discord or webhook and the https:// address that gets the alerts.' },
+  test: { args: 1, usage: '`cloudploy alerts channels test` takes one channel id from `cloudploy alerts channels`.' },
+  remove: { args: 1, usage: '`cloudploy alerts channels remove` takes one channel id from `cloudploy alerts channels`.' },
+};
+
+async function alerts(ctx) {
+  const { api, out, opts, args } = ctx;
+  const [group, word = 'ls', ...rest] = args;
+  const sub = { list: 'ls', rm: 'remove' }[word] ?? word;
+  if (group !== 'channels' || !Object.hasOwn(CHANNELS, sub)) {
+    throw new UsageError('Use `cloudploy alerts channels`, `alerts channels add <kind> <url>`, `alerts channels test <id>` or `alerts channels remove <id>`.');
+  }
+  if (rest.length !== CHANNELS[sub].args || (sub !== 'add' && (opts.name ?? opts.types) !== undefined)) throw new UsageError(CHANNELS[sub].usage);
+  const [id] = rest;
+  try {
+    if (sub === 'ls') {
+      const { channels } = await api.alertChannels();
+      out.result(
+        { channels },
+        channels.length
+          ? columns(channels.map((c) => [c.id, c.kind, c.name, c.url, c.enabled ? 'on' : 'off', c.kinds.join(',') || 'every type', c.last_error ?? '']))
+          : 'No alert channels. Add one with `cloudploy alerts channels add slack <webhook address>`.',
+      );
+    } else if (sub === 'add') {
+      const body = { kind: rest[0], url: rest[1] };
+      if (opts.name !== undefined) body.name = opts.name;
+      if (opts.types !== undefined) body.kinds = opts.types.split(',').map((t) => t.trim()).filter(Boolean);
+      const { secret = null, ...channel } = await api.addAlertChannel(body);
+      const next = `Send a test message with \`cloudploy alerts channels test ${channel.id}\`.`;
+      out.result({ channel, secret, next }, [`Added ${channel.name} (${channel.id}).`, ...(secret ? [`Signing secret, shown this once: ${secret}`] : []), next]);
+    } else if (sub === 'test') {
+      const sent = { channel: id, ...(await api.testAlertChannel(id)) };
+      if (!sent.delivered) throw new CliError('alert_not_delivered', `The test message did not arrive: ${sent.error}`, { details: sent });
+      out.result(sent, 'The test message arrived.');
+    } else {
+      await api.removeAlertChannel(id);
+      out.result({ channel: id, removed: true }, `Removed ${id}. Email alerts are not affected.`);
+    }
+  } catch (e) {
+    if (e.code === 'not_found' && CHANNELS[sub].args === 1) e.message = `No alert channel "${id}" on this team. \`cloudploy alerts channels\` lists them.`;
+    throw e;
+  }
 }
 
 function launch(url) {
