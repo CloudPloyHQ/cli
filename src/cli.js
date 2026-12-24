@@ -40,6 +40,7 @@ Commands:
   apps delete              Delete the linked app for good: its containers, files, custom
                            domains and DNS records. On a terminal it asks for the app's name.
       -y, --yes            Do not ask. Needed when there is no terminal.
+  app delete               Short for \`apps delete\`.
   servers                  The team's servers and their ids (for --server).
   link [app]               Link this folder to an app (uuid or name); lists apps on a terminal.
   up [dir]                 Pack the folder, upload it and deploy it; creates and links an app
@@ -95,6 +96,8 @@ Commands:
       --from-file <path>   Take the variables of a .env file too: KEY=VALUE lines, quotes,
                            # comments. A KEY=VALUE argument wins over the file. Values are
                            never printed.
+  env import <file>        Set the variables of a .env file: short for
+                           \`env set --from-file <file>\` (--secret stores them encrypted).
   env unset KEY...         Remove variables.
   env ls, env rm           Short for \`env list\` and \`env unset\`.
 
@@ -163,6 +166,8 @@ const GLOBAL = {
   version: { type: 'boolean', short: 'v' },
 };
 
+const YES = { yes: { type: 'boolean', short: 'y' } };
+
 const COMMANDS = {
   login: {},
   logout: {},
@@ -177,7 +182,8 @@ const COMMANDS = {
     unlink: { type: 'boolean' },
   },
   whoami: {},
-  apps: { yes: { type: 'boolean', short: 'y' } },
+  app: YES,
+  apps: YES,
   servers: {},
   link: {},
   rollback: { detach: { type: 'boolean', short: 'd' } },
@@ -269,6 +275,7 @@ export async function main(argv, io = {}) {
       logout,
       db,
       whoami,
+      app: apps,
       apps,
       servers,
       link,
@@ -1141,7 +1148,9 @@ async function domains(ctx) {
 async function envCmd(ctx) {
   const { api, out, opts, args } = ctx;
   const [sub, ...rest] = args;
-  if (!['list', 'ls', 'set', 'unset', 'rm'].includes(sub)) throw new UsageError('Use `cloudploy env list`, `env set KEY=VALUE...` or `env unset KEY...`.');
+  if (!['list', 'ls', 'set', 'import', 'unset', 'rm'].includes(sub)) {
+    throw new UsageError('Use `cloudploy env list`, `env set KEY=VALUE...`, `env import <file>` or `env unset KEY...`.');
+  }
   if (opts['from-file'] !== undefined && sub !== 'set') throw new UsageError('--from-file applies only to `cloudploy env set`.');
   const { app } = await linkedApp(ctx);
   if (sub === 'list' || sub === 'ls') {
@@ -1156,8 +1165,10 @@ async function envCmd(ctx) {
     );
     return 0;
   }
-  if (sub === 'set') {
-    const pairs = opts['from-file'] === undefined ? [] : await loadEnv(ctx.cwd, opts['from-file']);
+  if (sub === 'set' || sub === 'import') {
+    const file = sub === 'import' ? rest.shift() : opts['from-file'];
+    if (sub === 'import' && (!file || rest.length)) throw new UsageError('`cloudploy env import <file>` takes one .env file.');
+    const pairs = file === undefined ? [] : await loadEnv(ctx.cwd, file);
     for (const kv of rest) {
       const i = kv.indexOf('=');
       if (i <= 0) throw new UsageError(`"${kv.split('=')[0]}" is not KEY=VALUE.`);
