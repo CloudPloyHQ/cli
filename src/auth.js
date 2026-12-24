@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { open, rm, stat } from 'node:fs/promises';
 import http from 'node:http';
 
 import { USER_AGENT, unreachable } from './api.js';
-import { configPath, readConfig, writeConfig } from './config.js';
+import { locked, readConfig, writeConfig } from './config.js';
 import { CliError, EXPLAIN, fromApi } from './errors.js';
 
 const CLIENT_NAME = 'Command line tool (CLI)';
-const LOCK_STALE_MS = 30_000;
 
 async function call(base, path, body, type) {
   let res;
@@ -16,7 +14,7 @@ async function call(base, path, body, type) {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': type, 'User-Agent': USER_AGENT },
       body,
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (e) {
     throw unreachable(base, e);
@@ -41,7 +39,7 @@ async function tokens(base, client, fields) {
   return {
     token: pair.access_token,
     scope: pair.scope,
-    oauth: { client_id: client, refresh_token: pair.refresh_token, expires_at: Date.now() + pair.expires_in * 1000 },
+    oauth: { issuer: base, client_id: client, refresh_token: pair.refresh_token, expires_at: Date.now() + pair.expires_in * 1000 },
   };
 }
 
@@ -50,8 +48,7 @@ function page(ok) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CloudPloy CLI</title></head><body style="font-family:system-ui,sans-serif;max-width:420px;margin:96px auto;padding:0 16px"><p>${text}</p></body></html>`;
 }
 
-function refusal(query, state) {
-  if (query.get('state') !== state) return new CliError('state_mismatch', EXPLAIN.state_mismatch);
+function refusal(query) {
   if (query.get('error') === 'access_denied') return new CliError('access_denied', EXPLAIN.access_denied);
   if (!query.get('code')) return new CliError('login_failed', EXPLAIN.login_failed);
   return null;
@@ -70,9 +67,11 @@ function listen(state, seconds) {
         res.writeHead(404, { connection: 'close' }).end();
         return;
       }
-      const refused = refusal(url.searchParams, state);
-      res.writeHead(refused ? 400 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
-      res.end(page(!refused));
+      const ours = url.searchParams.get('state') === state;
+      const refused = ours && refusal(url.searchParams);
+      res.writeHead(ours && !refused ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
+      res.end(page(ours && !refused));
+      if (!ours) return;
       if (refused) settle.no(refused);
       else settle.ok(url.searchParams.get('code'));
     });
@@ -112,33 +111,15 @@ export async function browserLogin({ base, scope, seconds, show }) {
   }
 }
 
-async function locked(path, run) {
-  for (;;) {
-    try {
-      await (await open(path, 'wx')).close();
-      break;
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      const made = await stat(path).then((s) => s.mtimeMs, () => 0);
-      if (Date.now() - made > LOCK_STALE_MS) await rm(path, { force: true });
-      else await new Promise((r) => setTimeout(r, 50));
-    }
-  }
-  try {
-    return await run();
-  } finally {
-    await rm(path, { force: true });
-  }
-}
-
-export function renew(base, used, env) {
-  return locked(`${configPath(env)}.lock`, async () => {
+export function renew(used, env) {
+  return locked(env, async () => {
     const config = await readConfig(env);
     if (!config.oauth) throw new CliError('not_logged_in', EXPLAIN.not_logged_in);
     if (config.token !== used) return config;
+    const { issuer, client_id: client, refresh_token: refresh } = config.oauth;
     let fresh;
     try {
-      fresh = await tokens(base, config.oauth.client_id, { grant_type: 'refresh_token', refresh_token: config.oauth.refresh_token });
+      fresh = await tokens(issuer, client, { grant_type: 'refresh_token', refresh_token: refresh });
     } catch (e) {
       if (e.code === 'invalid_grant') throw new CliError('invalid_token', EXPLAIN.login_ended, { status: e.status });
       throw e;
@@ -149,9 +130,9 @@ export function renew(base, used, env) {
   });
 }
 
-export async function revoke(base, token) {
+export async function revoke(oauth) {
   try {
-    await call(base, '/oauth/revoke', new URLSearchParams({ token }), 'application/x-www-form-urlencoded');
+    await call(oauth.issuer, '/oauth/revoke', new URLSearchParams({ token: oauth.refresh_token }), 'application/x-www-form-urlencoded');
     return true;
   } catch {
     return false;

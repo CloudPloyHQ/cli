@@ -24,7 +24,7 @@ export class Api {
   }
 
   async renewToken() {
-    const config = await this.renew(this.base, this.token);
+    const config = await this.renew(this.token);
     this.token = config.token;
     this.expiresAt = config.oauth.expires_at;
   }
