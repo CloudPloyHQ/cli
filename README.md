@@ -28,6 +28,7 @@ Node.js 20 or newer.
 | `cloudploy up --image <ref> [--port n]` | Runs a public registry image (`nginx:1.27`, `ghcr.io/owner/app:v2`) instead of uploading: creates and links an image app on first use (named after the image, port 80 by default); in a linked image app folder it switches to the new image. Nothing is uploaded. |
 | `cloudploy redeploy [-d, --detach] [--timeout s]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
 | `cloudploy rollback [-d, --detach]` | Goes back to the release that ran before the last deploy, with no build and no upload. Streams the log; exits 1 if it fails. For an app whose first deploy failed it removes what that deploy left behind. |
+| `cloudploy run [--timeout s] [--] <command>` | Runs a one-off command (`cloudploy run php artisan migrate:status`, `cloudploy run -- ls -la`) as one `sh -c` line in a new container of the app's current release, with its variables and volume, never in the container that serves traffic. Prints the output as it grows and exits with the command's exit code. `--timeout` stops it after 1 to 1800 seconds (300 by default). One command at a time per app; Ctrl-C cancels it. For apps on the team's own servers (`commands_unavailable_on_cloud` on CloudPloy Cloud). JSON: each output line as `{"type": "log", "command": "<id>", "line": "..."}`, then `{"ok": true, "app", "command"}` with the command's `id`, `status`, `exit_code` and times. |
 | `cloudploy logs [--build] [--deployment <uuid>] [-f] [-n <lines>] [--since <time>]` | Runtime log, or with `--build` the latest deploy's log. `--since` keeps the runtime lines after a time: `30s`, `10m`, `2h` or `1d` ago, or a time such as `2026-12-09T13:00:00Z`. |
 | `cloudploy restart` | Restarts the app's running copies. |
 | `cloudploy stop` | Stops the app. It keeps its data and settings, and its addresses answer 503 until it is started. |
@@ -120,9 +121,10 @@ The read commands print these fields after `ok`. The CLI's tests hold the names.
 | Code | When |
 |---|---|
 | 0 | The command did what was asked. |
-| 1 | CloudPloy refused, or the work failed. `error.code` is the API's code (`invalid_token`, `forbidden`, `deploy_in_progress`, ...) or one of the CLI's: `not_logged_in`, `not_linked`, `network_error`, `upload_failed`, `deploy_failed`, `deploy_timeout`, `domain_not_verified`. |
+| 1 | CloudPloy refused, or the work failed. `error.code` is the API's code (`invalid_token`, `forbidden`, `deploy_in_progress`, ...) or one of the CLI's: `not_logged_in`, `not_linked`, `network_error`, `upload_failed`, `deploy_failed`, `deploy_timeout`, `domain_not_verified`, `command_failed`. |
 | 2 | The command line is wrong (`usage`): an unknown option, a missing argument, or an answer the CLI would have to ask for with no terminal. Nothing was changed. |
-| 130 | Stopped with Ctrl-C during `up`. |
+| 1 to 255 | `cloudploy run`: the command's own exit code when it ended with one other than 0 (`error.code` is `command_failed`; 1 when it timed out, was cancelled or never ran). |
+| 130 | Stopped with Ctrl-C during `up` or `run`. |
 
 ## Retries
 

@@ -39,6 +39,12 @@ const ROUTES = {
   'GET /v1/apps/{uuid}/deployments/{deployment}/logs': [],
   'POST /v1/apps/{uuid}/deployments/{deployment}/cancel': [...WRITE, 'not_queued', 'not_cancellable'],
   'GET /v1/deployments/{uuid}': [],
+  'POST /v1/apps/{uuid}/commands': [
+    ...WRITE, 'app_commands_not_enabled', 'app_not_deployed', 'deploy_in_progress', 'command_in_progress', 'invalid_command', 'invalid_timeout',
+    'commands_unavailable_on_cloud', 'unavailable',
+  ],
+  'GET /v1/apps/{uuid}/commands/{command_id}': [...WRITE, 'app_commands_not_enabled'],
+  'POST /v1/apps/{uuid}/commands/{command_id}/cancel': [...WRITE, 'app_commands_not_enabled', 'command_not_running'],
   'GET /v1/apps/{uuid}/runtime-logs': ['forbidden', 'server_unavailable', 'logs_unavailable'],
   'GET /v1/apps/{uuid}/env': [],
   'PATCH /v1/apps/{uuid}/env': [...WRITE, 'app_deleting', 'invalid_variables', 'managed_variable', 'unavailable'],
