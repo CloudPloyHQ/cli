@@ -9,6 +9,8 @@ not a terminal is part of the contract.
 - `bin/cloudploy.js`: the executable (checks Node >= 20, calls `src/cli.js`).
 - `src/cli.js`: argument parsing and every command.
 - `src/api.js`: brain's public API client and the presigned S3 PUT (`putFile`).
+- `src/auth.js`: browser sign-in as an OAuth public client of brain (`/oauth/register`, `/oauth/authorize`,
+  `/oauth/token`, `/oauth/revoke`): PKCE, the loopback callback, refresh rotation under a lock file.
 - `src/pack.js`: folder walk, `.gitignore`/`.cloudployignore` matching, symlink check, gzip tar.
 - `src/tar.js`: the ustar/PAX writer (and a reader the tests use).
 - `src/envfile.js`: the `.env` reader for `env set --from-file`.

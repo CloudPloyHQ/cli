@@ -6,7 +6,7 @@ for people: when stdout is not a terminal every command prints JSON.
 
 ```bash
 npm i -g cloudploy
-cloudploy login          # paste an API token from Settings > API tokens (tick "Allow changes")
+cloudploy login          # opens the browser: approve the CLI for one team
 cd my-app
 cloudploy up             # first run creates an app on CloudPloy Cloud and links the folder
 ```
@@ -17,8 +17,9 @@ Node.js 20 or newer.
 
 | Command | What it does |
 |---|---|
-| `cloudploy login` | Stores an API token in `~/.config/cloudploy/config.json` (mode 0600) after checking it. Reads the token from stdin when piped: `printf %s "$TOKEN" \| cloudploy login`. |
-| `cloudploy logout` | Forgets the stored token. |
+| `cloudploy login [--no-browser] [--read-only] [--timeout s]` | Signs in through the browser. It opens CloudPloy's approval page, where you pick the team and see what the CLI may do: read only with `--read-only`, otherwise reading and changes. It then waits up to 300 seconds (`--timeout`) on a local port for the answer and stores the sign-in in `~/.config/cloudploy/config.json` (mode 0600). The approval page shows the CLI as an unverified app at `127.0.0.1` that calls itself "Command line tool (CLI)". `--no-browser` prints the address instead of opening it and works without a terminal. With JSON output the address comes as a log line with a `url` field and is not opened. The access token lasts an hour; the CLI renews it on its own. |
+| `cloudploy login --token` | Stores an API token (made under Settings > API tokens; tick "Allow changes" so it can deploy) after checking it. Reads the token from stdin when piped, with or without `--token`: `printf %s "$TOKEN" \| cloudploy login`. |
+| `cloudploy logout` | Forgets the stored sign-in or token. A browser sign-in is also ended on CloudPloy; if that fails, the CLI says so and names the Connected apps page where you can remove it. |
 | `cloudploy whoami` | The token's user and team. |
 | `cloudploy apps` | Lists the team's apps: name, state, where each runs, address and uuid. Needs no linked folder. |
 | `cloudploy apps delete [-y, --yes]` | Deletes the linked app (or `--app <uuid>`) for good: its containers, files, custom domains and DNS records. On a terminal it asks for the app's name; with no terminal, or with `--json`, it needs `--yes`. It also removes the folder's `.cloudploy.json`. Team owners and admins only. |
@@ -86,7 +87,8 @@ script, use `--detach` and then poll `cloudploy status` until `latest_deployment
 with `deploy_timeout` and the deployment's uuid. The deploy keeps running.
 
 No command waits for an answer when stdin is not a terminal or the output is JSON. `link` takes the
-app as an argument, and `login` reads the token from stdin. With `CLOUDPLOY_TOKEN` set there is no
+app as an argument, and `login` reads the token from stdin (`login --no-browser` prints a sign-in
+address for a person to open and waits for the approval, up to `--timeout` seconds). With `CLOUDPLOY_TOKEN` set there is no
 need for `login` or a config file at all. The CLI prints no colours, so `NO_COLOR` needs no setting.
 
 ## JSON output

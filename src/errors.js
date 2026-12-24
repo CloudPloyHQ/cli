@@ -196,6 +196,11 @@ export const EXPLAIN = {
   network_error: 'Could not reach the CloudPloy API. Check the connection (or --api / CLOUDPLOY_API) and try again.',
   api_off: 'CloudPloy answered 404 for the account. The API may not be turned on for the token\'s team. Check the team under Settings > API tokens in the console, or ask CloudPloy support to turn the API on.',
   not_logged_in: 'Not logged in. Run `cloudploy login`, or set CLOUDPLOY_TOKEN to an API token.',
+  state_mismatch: 'The answer that reached this computer did not belong to this sign-in, so it was refused. Run `cloudploy login` again.',
+  access_denied: 'The sign-in was denied in the browser. Nothing was stored.',
+  login_failed: 'The browser came back without a sign-in code. Run `cloudploy login` again.',
+  login_off: 'This CloudPloy address does not offer sign-in through the browser. Use `cloudploy login --token` with an API token.',
+  login_ended: 'The sign-in has ended: it expired, was removed, or its refresh token was used elsewhere. Run `cloudploy login`.',
   not_linked: 'This folder is not linked to an app. Run `cloudploy link`, or `cloudploy up` to create one.',
 };
 

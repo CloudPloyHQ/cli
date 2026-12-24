@@ -139,28 +139,17 @@ test('login --no-browser and JSON output: the address is printed, never opened; 
   }
 });
 
-test('login: an answer with another state is refused and nothing is stored', async (t) => {
+test('login: an answer with another state is refused, the browser sees an error page and nothing is stored', async (t) => {
   const { mock, dir, env } = await world(t);
   mock.state.oauth.decision = 'wrong_state';
-  const { code, out, b } = await signIn(env, [], { tty: false });
+  const { code, out, err, b } = await signIn(env);
   assert.equal(code, 1);
-  assert.deepEqual(JSON.parse(out.text.trim().split('\n').at(-1)).error, {
-    code: 'state_mismatch',
-    message: 'The answer that reached this computer did not belong to this sign-in, so it was ignored. Run `cloudploy login` again.',
-  });
-  assert.equal(b.urls.length, 0);
-  assert.equal(mock.state.oauth.tokenBodies.length, 0);
-  assert.equal(mock.state.oauth.grants.length, 0);
-  assert.ok(await missing(dir));
-});
-
-test('login: a wrong state shows the browser an error page, not a success', async (t) => {
-  const { mock, dir, env } = await world(t);
-  mock.state.oauth.decision = 'wrong_state';
-  const { code, b } = await signIn(env);
-  assert.equal(code, 1);
+  assert.equal(err.text, 'error [state_mismatch]: The answer that reached this computer did not belong to this sign-in, so it was refused. Run `cloudploy login` again.\n');
+  assert.ok(!out.text.includes('Logged in'));
   assert.equal(b.pages[0].status, 400);
   assert.match(b.pages[0].text, /Sign-in did not finish\. Go back to the terminal and run cloudploy login again\./);
+  assert.equal(mock.state.oauth.tokenBodies.length, 0);
+  assert.equal(mock.state.oauth.grants.length, 0);
   assert.ok(await missing(dir));
 });
 
@@ -254,6 +243,23 @@ test('an expired access token is renewed once, the refresh token rotates and the
   assert.deepEqual(mock.state.requests.slice(from).map((q) => q.path), ['/oauth/token', '/v1/account']);
   assert.equal(o.tokenBodies.length, 3);
   assert.equal(o.grants[0].revoked, false);
+});
+
+test('login again over an expired sign-in stores the new one and never renews the old', async (t) => {
+  const { mock, dir, env } = await world(t);
+  await signIn(env);
+  const old = await stored(dir);
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ ...old, oauth: { ...old.oauth, expires_at: Date.now() - 1000 } }), { mode: 0o600 });
+  const o = mock.state.oauth;
+  o.grants[0].revoked = true;
+  const { code, out, err } = await signIn(env, ['--read-only']);
+  assert.equal(code, 0, out.text + err.text);
+  assert.deepEqual(o.tokenBodies.map((f) => f.grant_type), ['authorization_code', 'authorization_code']);
+  const now = await stored(dir);
+  assert.equal(now.token, o.grants[1].access);
+  assert.equal(now.oauth.refresh_token, o.grants[1].refresh);
+  assert.ok(now.oauth.expires_at > Date.now());
+  assert.match(out.text, /\(test-team\), read only\. Token stored in /);
 });
 
 test('commands that renew at the same time share one renewal, so the single-use refresh token is not spent twice', async (t) => {

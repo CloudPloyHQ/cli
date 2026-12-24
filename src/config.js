@@ -41,7 +41,7 @@ export async function removeConfig(env = process.env) {
 export async function token(env = process.env) {
   if (env.CLOUDPLOY_TOKEN) return { token: env.CLOUDPLOY_TOKEN.trim(), source: 'env' };
   const c = await readConfig(env);
-  return c.token ? { token: c.token, source: 'config' } : { token: undefined, source: undefined };
+  return c.token ? { token: c.token, source: 'config', oauth: c.oauth } : { token: undefined, source: undefined };
 }
 
 export async function apiBase(flag, env = process.env) {
