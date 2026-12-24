@@ -137,6 +137,18 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(app)}/deployments/${enc(deployment)}/cancel`);
   }
 
+  runCommand(uuid, body) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/commands`, body);
+  }
+
+  command(uuid, id) {
+    return this.get(`/v1/apps/${enc(uuid)}/commands/${enc(id)}`);
+  }
+
+  cancelCommand(uuid, id) {
+    return this.request('POST', `/v1/apps/${enc(uuid)}/commands/${enc(id)}/cancel`);
+  }
+
   rollback(uuid) {
     return this.request('POST', `/v1/apps/${enc(uuid)}/rollback`);
   }

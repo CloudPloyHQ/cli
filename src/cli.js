@@ -65,6 +65,11 @@ Commands:
       -d, --detach         Return once the deploy is queued; do not stream the log.
                            Agents and CI: use --detach, then poll \`cloudploy status\`.
       --timeout <seconds>  Stop following after this long and exit 1. The deploy keeps running.
+  run <command>            Run a one-off command in a new container of the app's current release
+                           (apps on the team's own servers): \`cloudploy run php artisan migrate\`.
+                           Prints its output and exits with its exit code. Put -- before a
+                           command with options of its own: \`cloudploy run -- ls -la\`.
+      --timeout <seconds>  Stop the command after this long: 1 to 1800 (default 300).
   logs                     The app's runtime log (latest lines).
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
       -f, --follow         Keep printing new lines.
@@ -198,6 +203,7 @@ const COMMANDS = {
     port: { type: 'string' },
   },
   redeploy: { detach: { type: 'boolean', short: 'd' }, timeout: { type: 'string' } },
+  run: { timeout: { type: 'string' } },
   logs: {
     build: { type: 'boolean' },
     deployment: { type: 'string' },
@@ -235,7 +241,8 @@ export async function main(argv, io = {}) {
   } catch {
     cmd = undefined;
   }
-  const wantsJson = argv.includes('--json') || !stdout.isTTY;
+  const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv;
+  const wantsJson = own.includes('--json') || !stdout.isTTY;
   const out = new Output({ json: wantsJson, stdout, stderr });
 
   try {
@@ -282,6 +289,7 @@ export async function main(argv, io = {}) {
       up,
       scale,
       redeploy,
+      run: runCommand,
       rollback,
       logs,
       restart: (c) => power(c, 'restart'),
@@ -679,27 +687,24 @@ async function redeploy(ctx) {
   return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
 }
 
+async function steady(pollMs, read) {
+  for (let failures = 0; ;) {
+    try {
+      return await read();
+    } catch (e) {
+      if (e.code === 'rate_limited') await sleep((e.retryAfter ?? 5) * 1000);
+      else if ((e.code === 'network_error' || (e.status ?? 0) >= 500) && ++failures <= 5) await sleep(pollMs * failures);
+      else throw e;
+    }
+  }
+}
+
 async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = Infinity } = {}) {
   const { api, out, pollMs } = ctx;
   let after = 0;
   let step = null;
-  let failures = 0;
   for (;;) {
-    let page;
-    try {
-      page = await api.deployLogs(appUuid, depUuid, after);
-      failures = 0;
-    } catch (e) {
-      if (e.code === 'rate_limited') {
-        await sleep((e.retryAfter ?? 5) * 1000);
-        continue;
-      }
-      if ((e.code === 'network_error' || (e.status ?? 0) >= 500) && ++failures <= 5) {
-        await sleep(pollMs * failures);
-        continue;
-      }
-      throw e;
-    }
+    const page = await steady(pollMs, () => api.deployLogs(appUuid, depUuid, after));
     for (const l of page.lines ?? []) {
       if (!out.json && l.step !== step) {
         step = l.step;
@@ -714,6 +719,54 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
     await sleep(pollMs);
   }
   return api.deployment(depUuid);
+}
+
+const COMMAND_ENDED = {
+  failed: (c) => (c.exit_code === null ? `The command did not run: ${c.error}` : `The command exited with code ${c.exit_code}.`),
+  timed_out: (c) => `The command was stopped after ${c.timeout_seconds} s, its time limit. Give it longer with --timeout (at most 1800).`,
+  cancelled: () => 'The command was cancelled.',
+};
+
+async function runCommand(ctx) {
+  const { api, out, opts, pollMs } = ctx;
+  const command = ctx.args.join(' ').trim();
+  if (!command) throw new UsageError('Say what to run: `cloudploy run php artisan migrate`, or `cloudploy run -- ls -la` for a command with options.');
+  const body = { command };
+  if (opts.timeout !== undefined) {
+    body.timeout_seconds = Number(opts.timeout);
+    if (!/^[1-9]\d*$/.test(opts.timeout) || body.timeout_seconds > 1800) throw new UsageError('--timeout takes whole seconds, 1 to 1800.');
+  }
+  const { app } = await linkedApp(ctx);
+  let cmd = await api.runCommand(app, body);
+  out.info(`Running \`${cmd.command}\` in a new container of the app (command ${cmd.id}). Ctrl-C stops it.`);
+  const onInt = () => {
+    api.cancelCommand(app, cmd.id).catch(() => {}).finally(() => {
+      ctx.stderr.write('\nStopped the command.\n');
+      process.exit(130);
+    });
+  };
+  process.once('SIGINT', onInt);
+  try {
+    for (let shown = 0; ; cmd = await steady(pollMs, () => api.command(app, cmd.id))) {
+      const ended = cmd.status !== 'queued' && cmd.status !== 'running';
+      const text = cmd.output ?? '';
+      const upTo = ended ? text.length : text.lastIndexOf('\n') + 1;
+      if (upTo > shown) {
+        for (const line of text.slice(shown, upTo).replace(/\n$/, '').split('\n')) out.log({ command: cmd.id, line }, line);
+        shown = upTo;
+      }
+      if (ended) break;
+      await sleep(pollMs);
+    }
+  } finally {
+    process.removeListener('SIGINT', onInt);
+  }
+  const { output: _output, ...rest } = cmd;
+  const result = { app, command: rest };
+  if (cmd.status !== 'succeeded') {
+    throw new CliError('command_failed', COMMAND_ENDED[cmd.status]?.(cmd) ?? `The command ended as ${cmd.status}.`, { details: result, exitCode: cmd.exit_code || 1 });
+  }
+  out.result(result, undefined);
 }
 
 const KINDS = ['postgres', 'mysql', 'redis'];

@@ -32,6 +32,10 @@ export async function startMock() {
     busyOnce: null,
     puts: [],
     scaleBodies: [],
+    commands: new Map(),
+    commandBodies: [],
+    commandRun: { chunks: [''] },
+    commandsOff: false,
     uploadError: null,
     failNext: false,
     finishAfter: 2,
@@ -303,6 +307,55 @@ export async function startMock() {
       const dep = state.deployments.get(p[1]);
       if (!dep) return err(404, 'not_found');
       return send(200, pub(dep));
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/commands(?:\/([^/]+)(\/cancel)?)?$/))) {
+      const app = state.apps.get(p[1]);
+      if (!app) return err(404, 'not_found');
+      if (state.commandsOff) return err(409, 'app_commands_not_enabled');
+      const open = (c) => c.status === 'queued' || c.status === 'running';
+      const view = (c) => {
+        if (open(c) && c.polls >= c.script.chunks.length && !c.script.hold) {
+          Object.assign(c, { status: c.script.status ?? 'succeeded', exit_code: c.script.exit_code === undefined ? 0 : c.script.exit_code, error: c.script.error ?? null });
+        } else if (c.status === 'queued' && c.polls) c.status = 'running';
+        const { polls, script, app: _a, ...rest } = c;
+        return {
+          ...rest,
+          output: script.chunks.slice(0, polls).join(''),
+          started_at: polls ? '2026-12-24T10:00:01Z' : null,
+          finished_at: open(c) ? null : '2026-12-24T10:00:05Z',
+        };
+      };
+      if (!p[2] && req.method === 'POST') {
+        state.commandBodies.push(body);
+        const text = String(body.command ?? '').trim();
+        const secs = body.timeout_seconds ?? 300;
+        const deps = [...state.deployments.values()].filter((d) => d.app_uuid === p[1]);
+        if (!text || text.length > 4096 || text.startsWith('-')) return err(422, 'invalid_command');
+        if (!Number.isInteger(secs) || secs < 1 || secs > 1800) return err(422, 'invalid_timeout');
+        if (app.server_id === null) return err(422, 'commands_unavailable_on_cloud');
+        if (!deps.some((d) => d.status === 'success')) return err(409, 'app_not_deployed');
+        if (deps.some((d) => d.status === 'queued')) return err(409, 'deploy_in_progress');
+        if ([...state.commands.values()].some((c) => c.app === p[1] && open(c))) return err(409, 'command_in_progress');
+        const c = {
+          id: randomUUID(), app: p[1], status: 'queued', command: text, timeout_seconds: secs, exit_code: null, truncated: false, error: null,
+          ran_by: 'Test', created_at: '2026-12-24T10:00:00Z', polls: 0, script: state.commandRun,
+        };
+        state.commands.set(c.id, c);
+        return send(202, view(c));
+      }
+      const c = state.commands.get(p[2]);
+      if (!c || c.app !== p[1]) return err(404, 'not_found');
+      if (!p[3] && req.method === 'GET') {
+        const fail = c.script.failReads?.shift();
+        if (fail) return send(fail, { error: fail === 429 ? 'rate_limited' : 'unavailable' }, { 'retry-after': '1' });
+        c.polls += 1;
+        return send(200, view(c));
+      }
+      if (p[3] && req.method === 'POST') {
+        if (!open(c)) return err(409, 'command_not_running');
+        c.status = 'cancelled';
+        return send(202, view(c));
+      }
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/(restart|stop|start)$/)) && req.method === 'POST') {
       const app = state.apps.get(p[1]);
