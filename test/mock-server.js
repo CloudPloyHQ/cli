@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 
 import { list } from '../src/tar.js';
@@ -49,6 +49,27 @@ export async function startMock() {
     uploadsOff: false,
     apiOff: false,
     runtime: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }],
+    oauth: {
+      clients: new Map(),
+      requests: new Map(),
+      codes: new Map(),
+      grants: [],
+      authorizeQueries: [],
+      tokenBodies: [],
+      decision: 'approve',
+      revokeOff: false,
+    },
+  };
+  const secret = (prefix) => `${prefix}${randomBytes(32).toString('base64url')}`;
+  const loopback = (uri) => {
+    try {
+      const u = new URL(uri);
+      if (u.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
+      u.port = '';
+      return u.href;
+    } catch {
+      return null;
+    }
   };
 
   const server = http.createServer(async (req, res) => {
@@ -91,7 +112,92 @@ export async function startMock() {
       return;
     }
 
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return err(401, 'invalid_token');
+    const o = state.oauth;
+    const form = () => Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
+    if (req.method === 'POST' && path === '/oauth/register') {
+      let reg;
+      try {
+        reg = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return err(400, 'invalid_redirect_uri');
+      }
+      if (!Array.isArray(reg.redirect_uris) || !reg.redirect_uris.length || !reg.redirect_uris.every(loopback)) return err(400, 'invalid_redirect_uri');
+      if (/cloudploy/i.test(String(reg.client_name).replace(/[^a-z]/gi, ''))) return err(400, 'invalid_client_metadata');
+      const client = { client_id: secret('cpcl_'), client_name: reg.client_name ?? 'Unnamed client', redirect_uris: reg.redirect_uris };
+      o.clients.set(client.client_id, client);
+      return write(201, { ...client, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' });
+    }
+    if (req.method === 'GET' && path === '/oauth/authorize') {
+      const q = Object.fromEntries(url.searchParams);
+      o.authorizeQueries.push(q);
+      const client = o.clients.get(q.client_id);
+      if (!client) return err(400, 'invalid_client');
+      if (!q.redirect_uri || !client.redirect_uris.some((u) => loopback(u) === loopback(q.redirect_uri))) return err(400, 'invalid_request');
+      if (q.response_type !== 'code') return err(400, 'unsupported_response_type');
+      if (!/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge ?? '') || q.code_challenge_method !== 'S256') return err(400, 'invalid_request');
+      const words = (q.scope ?? 'read').split(' ').filter(Boolean);
+      if (!words.includes('read') && !words.includes('write')) return err(400, 'invalid_scope');
+      const id = secret('');
+      o.requests.set(id, { ...q, scopes: words.includes('write') ? ['read', 'write'] : ['read'] });
+      res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/oauth/consent?request=${id}` });
+      return res.end();
+    }
+    if (req.method === 'GET' && path === '/oauth/consent') {
+      const id = url.searchParams.get('request');
+      const r = o.requests.get(id);
+      if (!r) return err(404, 'not_found');
+      o.requests.delete(id);
+      const back = new URL(r.redirect_uri);
+      if (o.decision === 'deny') back.searchParams.set('error', 'access_denied');
+      else {
+        const code = secret('cpc_');
+        o.codes.set(code, r);
+        back.searchParams.set('code', code);
+      }
+      if (r.state !== undefined) back.searchParams.set('state', o.decision === 'wrong_state' ? 'not-the-state' : r.state);
+      back.searchParams.set('iss', `http://127.0.0.1:${server.address().port}`);
+      res.writeHead(302, { location: back.href });
+      return res.end();
+    }
+    if (req.method === 'POST' && path === '/oauth/token') {
+      const f = form();
+      o.tokenBodies.push(f);
+      const pair = (g) => {
+        Object.assign(g, { access: secret('cpo_'), refresh: secret('cpr_'), expired: false });
+        return write(200, { access_token: g.access, token_type: 'Bearer', expires_in: 3600, refresh_token: g.refresh, scope: g.scopes.join(' ') });
+      };
+      if (f.grant_type === 'authorization_code') {
+        const r = o.codes.get(f.code);
+        o.codes.delete(f.code);
+        const challenge = createHash('sha256').update(f.code_verifier ?? '').digest('base64url');
+        if (!r || r.client_id !== f.client_id || r.redirect_uri !== f.redirect_uri || r.code_challenge !== challenge) {
+          return write(400, { error: 'invalid_grant', error_description: 'The authorization code is unknown, already used or expired.' });
+        }
+        const g = { client_id: r.client_id, scopes: r.scopes, revoked: false };
+        o.grants.push(g);
+        return pair(g);
+      }
+      if (f.grant_type === 'refresh_token') {
+        const g = o.grants.find((x) => !x.revoked && x.refresh === f.refresh_token && x.client_id === f.client_id);
+        if (g) {
+          g.prev = g.refresh;
+          return pair(g);
+        }
+        for (const x of o.grants) if (x.prev === f.refresh_token) x.revoked = true;
+        return write(400, { error: 'invalid_grant', error_description: 'The refresh token is unknown, expired, already used or revoked.' });
+      }
+      return err(400, 'unsupported_grant_type');
+    }
+    if (req.method === 'POST' && path === '/oauth/revoke') {
+      if (o.revokeOff) return err(404, 'not_found');
+      const { token } = form();
+      if (token === undefined) return err(400, 'invalid_request');
+      for (const g of o.grants) if (g.access === token || g.refresh === token) g.revoked = true;
+      res.writeHead(200);
+      return res.end();
+    }
+    const bearer = req.headers.authorization;
+    if (bearer !== `Bearer ${TOKEN}` && !o.grants.some((g) => !g.revoked && !g.expired && bearer === `Bearer ${g.access}`)) return err(401, 'invalid_token');
     if (state.apiOff) return err(404, 'not_found');
     let body = {};
     if (raw.length) {
