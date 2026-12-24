@@ -254,6 +254,22 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(uuid)}/domains/${enc(domain)}/primary`);
   }
 
+  alertChannels() {
+    return this.get('/v1/alert-channels');
+  }
+
+  addAlertChannel(body) {
+    return this.request('POST', '/v1/alert-channels', body);
+  }
+
+  testAlertChannel(id) {
+    return this.request('POST', `/v1/alert-channels/${enc(id)}/test`);
+  }
+
+  removeAlertChannel(id) {
+    return this.request('DELETE', `/v1/alert-channels/${enc(id)}`);
+  }
+
   linkDatabase(id, body) {
     return this.request('POST', `/v1/databases/${enc(id)}/links`, body);
   }

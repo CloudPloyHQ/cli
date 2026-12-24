@@ -108,6 +108,13 @@ const ROUTES = {
     ...WRITE, 'app_not_found', 'databases_not_enabled', 'database_deleting', 'already_linked', 'invalid_var_name',
     'var_name_taken', 'different_environment', 'different_server', 'database_managed', 'private_network_required',
   ],
+  'GET /v1/alert-channels': ['forbidden', 'alert_channels_not_enabled'],
+  'POST /v1/alert-channels': [
+    'insufficient_scope', 'forbidden', 'alert_channels_not_enabled', 'alert_channel_limit', 'invalid_alert_channel_kind',
+    'invalid_alert_channel_url', 'invalid_alert_channel_name', 'unknown_type', 'unavailable',
+  ],
+  'POST /v1/alert-channels/{id}/test': ['insufficient_scope', 'forbidden', 'alert_channels_not_enabled', 'recently_checked', 'unavailable'],
+  'DELETE /v1/alert-channels/{id}': ['insufficient_scope', 'forbidden', 'alert_channels_not_enabled'],
 };
 
 test('every code brain returns on the CLI\'s routes has a sentence that says what to do', () => {

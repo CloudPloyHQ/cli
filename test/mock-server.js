@@ -23,6 +23,10 @@ export async function startMock() {
     registryBodies: [],
     registriesOff: false,
     linkBodies: [],
+    channels: [],
+    channelBodies: [],
+    channelsOff: false,
+    channelFails: null,
     lastUpload: new Map(),
     env: new Map(),
     domains: new Map(),
@@ -600,6 +604,40 @@ export async function startMock() {
         settings: { enabled: state.previews.length > 0, database: 'none', variables: [], per_app: 5, per_team: 20 },
         data: state.previews.filter((v) => v.of === p[1]).map(({ of: _of, ...v }) => v),
       });
+    }
+    if ((p = m(/^\/v1\/alert-channels(?:\/([^/]+)(\/test)?)?$/))) {
+      if (state.channelsOff) return err(409, 'alert_channels_not_enabled');
+      if (!p[1] && req.method === 'GET') return send(200, { channels: state.channels });
+      if (!p[1] && req.method === 'POST') {
+        state.channelBodies.push(body);
+        const hosts = { slack: 'https://hooks.slack.com/', discord: 'https://discord.com/api/webhooks/', webhook: 'https://' };
+        const types = ['deploy_failed', 'app_down', 'server_unreachable', 'backup_failed', 'certificate_failed', 'disk_nearly_full'];
+        if (!Object.hasOwn(hosts, body.kind)) return err(422, 'invalid_alert_channel_kind');
+        if (!String(body.url ?? '').startsWith(hosts[body.kind])) return err(422, 'invalid_alert_channel_url');
+        if ((body.kinds ?? []).some((k) => !types.includes(k))) return err(422, 'unknown_type');
+        if ((body.name ?? '').length > 60) return err(422, 'invalid_alert_channel_name');
+        if (state.channels.length >= 10) return err(409, 'alert_channel_limit');
+        state.channelSeq = (state.channelSeq ?? 0) + 1;
+        const c = {
+          id: `ch_${String(state.channelSeq).padStart(12, '0')}`, kind: body.kind, name: body.name || body.kind[0].toUpperCase() + body.kind.slice(1),
+          url: `${new URL(body.url).origin}/***`, kinds: body.kinds ?? [], enabled: true, consecutive_failures: 0, created_at: '2026-12-24T10:00:00Z',
+          last_delivered_at: null, last_failed_at: null, last_error: null,
+        };
+        state.channels.push(c);
+        return send(201, { ...c, ...(c.kind === 'webhook' ? { secret: `whsec_${(randomUUID() + randomUUID()).replaceAll('-', '')}` } : {}) });
+      }
+      const at = state.channels.findIndex((c) => c.id === p[1]);
+      if (at < 0) return err(404, 'not_found');
+      if (p[2] && req.method === 'POST') {
+        const c = state.channels[at];
+        if (state.channelFails && c.last_failed_at) return err(429, 'recently_checked');
+        if (state.channelFails) c.last_failed_at = '2026-12-24T10:01:00Z';
+        return send(200, { delivered: !state.channelFails, error: state.channelFails });
+      }
+      if (!p[2] && req.method === 'DELETE') {
+        state.channels.splice(at, 1);
+        return send(204);
+      }
     }
     if ((p = m(/^\/v1\/databases\/([^/]+)\/links$/)) && req.method === 'POST') {
       const d = state.databases.get(p[1]);
