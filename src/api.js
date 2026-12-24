@@ -8,10 +8,28 @@ import { CliError, EXPLAIN, fromApi } from './errors.js';
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const RETRY = new Set(['network_error', 'idempotency_request_in_progress']);
 const RENEW_EARLY_MS = 60_000;
-export const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
+const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
 
-export function unreachable(base, e) {
-  return new CliError('network_error', `Could not reach ${base} (${e.cause?.code ?? e.name}). Check the connection, or --api / CLOUDPLOY_API.`);
+export async function reach(base, path, { method = 'GET', headers, body, signal }) {
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, { method, headers: { Accept: 'application/json', 'User-Agent': USER_AGENT, ...headers }, body, signal });
+  } catch (e) {
+    throw new CliError('network_error', `Could not reach ${base} (${e.cause?.code ?? e.name}). Check the connection, or --api / CLOUDPLOY_API.`);
+  }
+  if (res.ok) return res;
+  const retry = Number(res.headers.get('retry-after')) || undefined;
+  const err = fromApi(res.status, json(await res.text()), retry);
+  if (retry) err.retryAfter = retry;
+  throw err;
+}
+
+export function json(text) {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
 }
 
 export class Api {
@@ -42,45 +60,26 @@ export class Api {
     }
   }
 
-  async send(method, path, body, key, renewed = false) {
+  async send(method, path, body, key) {
+    const res = await this.open(method, path, { body, headers: key ? { 'Idempotency-Key': key } : {}, signal: AbortSignal.timeout(60_000) });
+    return json(await res.text());
+  }
+
+  async open(method, path, { body, headers, signal } = {}, renewed = false) {
     if (!this.token) throw new CliError('not_logged_in', EXPLAIN.not_logged_in);
     if (this.renew && Date.now() > this.expiresAt - RENEW_EARLY_MS) await this.renewToken();
-    const headers = {
-      Authorization: `Bearer ${this.token}`,
-      Accept: 'application/json',
-      'User-Agent': USER_AGENT,
-    };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (key) headers['Idempotency-Key'] = key;
-    let res;
     try {
-      res = await fetch(`${this.base}${path}`, {
+      return await reach(this.base, path, {
         method,
-        headers,
+        headers: { Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(60_000),
+        signal,
       });
     } catch (e) {
-      throw unreachable(this.base, e);
-    }
-    const text = await res.text();
-    let data;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
-    }
-    if (res.status === 401 && this.renew && !renewed) {
+      if (e.status !== 401 || !this.renew || renewed) throw e;
       await this.renewToken();
-      return this.send(method, path, body, key, true);
+      return this.open(method, path, { body, headers, signal }, true);
     }
-    if (!res.ok) {
-      const retry = Number(res.headers.get('retry-after')) || undefined;
-      const err = fromApi(res.status, data, retry);
-      if (retry) err.retryAfter = retry;
-      throw err;
-    }
-    return data;
   }
 
   get(path) {
@@ -179,11 +178,19 @@ export class Api {
     return this.request('POST', `/v1/apps/${enc(uuid)}/scale`, body);
   }
 
-  runtimeLogs(app, { lines, since } = {}) {
-    const q = new URLSearchParams();
-    if (lines) q.set('lines', String(lines));
-    if (since) q.set('since', since);
-    return this.get(`/v1/apps/${enc(app)}/runtime-logs${q.size ? `?${q}` : ''}`);
+  runtimeLogs(app, params) {
+    return this.get(`/v1/apps/${enc(app)}/runtime-logs${query(params)}`);
+  }
+
+  async *runtimeLogStream(app, params, lastEventId) {
+    const res = await this.open('GET', `/v1/apps/${enc(app)}/runtime-logs/stream${query(params)}`, {
+      headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
+    });
+    try {
+      yield* events(res.body);
+    } catch (e) {
+      throw new CliError('network_error', `The log stream from ${this.base} broke (${e.cause?.code ?? e.name}).`);
+    }
   }
 
   power(uuid, action) {
@@ -295,6 +302,31 @@ export class Api {
 
 function enc(s) {
   return encodeURIComponent(s);
+}
+
+function query(params = {}) {
+  const q = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) if (value) q.set(name, String(value));
+  return q.size ? `?${q}` : '';
+}
+
+async function* events(body) {
+  const decoder = new TextDecoder();
+  let rest = '';
+  let event = {};
+  for await (const chunk of body) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split(/\r?\n/);
+    rest = lines.pop();
+    for (const line of lines) {
+      const [, field, value = ''] = /^([^:]*)(?:: ?(.*))?$/s.exec(line);
+      if (field === 'data') event.data = event.data === undefined ? value : `${event.data}\n${value}`;
+      else if (field === 'event' || field === 'id') event[field] = value;
+      else if (line === '') {
+        if (event.data !== undefined) yield event;
+        event = {};
+      }
+    }
+  }
 }
 
 export function putFile(url, file, size) {

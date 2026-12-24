@@ -52,6 +52,7 @@ const ROUTES = {
   'GET /v1/apps/{uuid}/commands/{command_id}': [...WRITE, 'app_commands_not_enabled'],
   'POST /v1/apps/{uuid}/commands/{command_id}/cancel': [...WRITE, 'app_commands_not_enabled', 'command_not_running'],
   'GET /v1/apps/{uuid}/runtime-logs': ['forbidden', 'server_unavailable', 'logs_unavailable'],
+  'GET /v1/apps/{uuid}/runtime-logs/stream': ['forbidden', 'server_unavailable', 'logs_unavailable', 'stream_unavailable', 'too_many_streams'],
   'GET /v1/apps/{uuid}/env': [],
   'PATCH /v1/apps/{uuid}/env': [...WRITE, 'app_deleting', 'invalid_variables', 'managed_variable', 'unavailable'],
   'POST /v1/apps/{uuid}/restart': [...WRITE, ...BUSY, 'not_deployed', 'app_stopped', 'restart_in_progress'],

@@ -81,10 +81,14 @@ Commands:
       --timeout <seconds>  Stop the command after this long: 1 to 1800 (default 300).
   logs                     The app's runtime log (latest lines).
       --build              The latest deploy's build log instead (--deployment <uuid> for another).
-      -f, --follow         Keep printing new lines.
+      -f, --follow         Keep printing new lines: a live stream where the app's log can be
+                           followed, else a read every few seconds.
       -n, --lines <n>      Runtime lines to show first (1 to 500, default 100).
       --since <time>       Runtime lines after this time only: 30s, 10m, 2h or 1d ago, or a
                            time such as 2026-12-09T13:00:00Z.
+      --search <text>      Only the runtime lines that contain this text, ignoring case (1 to
+                           200 characters), newest -n lines. Not with --follow.
+      --cursor <cursor>    With --search: the matches before a page, from its next_cursor.
   restart                  Restart the app's running copies.
   stop                     Stop the app. It keeps its data and settings; its addresses answer
                            503 until it is started.
@@ -237,6 +241,8 @@ const COMMANDS = {
     follow: { type: 'boolean', short: 'f' },
     lines: { type: 'string', short: 'n' },
     since: { type: 'string' },
+    search: { type: 'string' },
+    cursor: { type: 'string' },
   },
   restart: {},
   stop: {},
@@ -1021,10 +1027,37 @@ function sinceTime(given) {
   return new Date(at).toISOString();
 }
 
+const POLL_INSTEAD = ['stream_unavailable', 'too_many_streams', 'not_found'];
+
+async function streamLogs(ctx, app, params, print) {
+  const { api, out, pollMs } = ctx;
+  let last;
+  const read = async () => {
+    for await (const event of api.runtimeLogStream(app, params, last)) {
+      const data = JSON.parse(event.data);
+      if (event.event === 'line') {
+        print(data);
+        last = event.id;
+      } else if (event.event === 'gap') {
+        out.warn(`More than ${data.lines} lines were printed while the stream was away; the older ones are not shown. Read them with \`cloudploy logs --since\` or \`--search\`.`);
+      } else if (event.event === 'end') return data.reason;
+    }
+  };
+  try {
+    while ((await steady(pollMs, read)) !== 'not_running') await sleep(pollMs);
+  } catch (e) {
+    if (!POLL_INSTEAD.includes(e.code)) throw e;
+  }
+}
+
 async function logs(ctx) {
   const { api, out, opts, pollMs } = ctx;
   const build = opts.build || opts.deployment;
+  const search = opts.search !== undefined;
   if (build && opts.since !== undefined) throw new UsageError('--since applies to the runtime log, not with --build or --deployment.');
+  if (search && (build || opts.follow)) throw new UsageError('--search reads the runtime log once; it does not apply with --build, --deployment or --follow.');
+  if (search && (!opts.search || [...opts.search].length > 200)) throw new UsageError('--search takes 1 to 200 characters.');
+  if (opts.cursor !== undefined && !search) throw new UsageError('--cursor applies only with --search.');
   let since = opts.since === undefined ? undefined : sinceTime(opts.since);
   const { app } = await linkedApp(ctx);
   if (build) {
@@ -1040,36 +1073,36 @@ async function logs(ctx) {
     if (!Number.isInteger(lines) || lines < 1 || lines > 500) throw new UsageError('--lines is 1 to 500.');
   }
   let seenAt = new Set();
-  let first = true;
-  let running = false;
+  const print = (l) => {
+    const key = `${l.at}\n${l.line}`;
+    if (l.at === since && seenAt.has(key)) return;
+    if (l.at !== since) {
+      since = l.at;
+      seenAt = new Set();
+    }
+    seenAt.add(key);
+    out.log({ at: l.at, line: l.line }, l.line);
+  };
+  if (opts.follow) await streamLogs(ctx, app, { lines, since }, print);
+  let first = !seenAt.size;
+  let page;
   for (;;) {
-    let page;
-    try {
-      page = await api.runtimeLogs(app, { lines: first ? lines : 500, since });
-    } catch (e) {
-      if (opts.follow && e.code === 'rate_limited') {
-        await sleep((e.retryAfter ?? 5) * 1000);
-        continue;
-      }
-      throw e;
-    }
-    running = page.running;
-    if (first && !running) out.warn('No copy of the app is running now.');
-    for (const l of page.lines ?? []) {
-      const key = `${l.at}\n${l.line}`;
-      if (l.at === since && seenAt.has(key)) continue;
-      if (l.at !== since) {
-        since = l.at;
-        seenAt = new Set();
-      }
-      seenAt.add(key);
-      out.log({ at: l.at, line: l.line }, l.line);
-    }
+    const read = () => api.runtimeLogs(app, { lines: first ? lines : 500, since, q: opts.search, cursor: opts.cursor });
+    page = await (opts.follow ? steady(pollMs, read) : read());
+    if (first && !page.running) out.warn('No copy of the app is running now.');
+    (page.lines ?? []).forEach(print);
     first = false;
     if (!opts.follow) break;
     await sleep(Math.max(pollMs, 2500));
   }
-  out.result({ app, running }, undefined);
+  if (!search) {
+    out.result({ app, running: page.running }, undefined);
+    return 0;
+  }
+  if (page.scan_capped) out.warn('The search stopped at its cap (the newest 20,000 lines or 4 MB of each copy), so older lines were not searched.');
+  if (page.next_cursor) out.info(`Older matches: run it again with --cursor ${page.next_cursor}.`);
+  else if (!page.lines?.length) out.info(`No line contains "${opts.search}".`);
+  out.result({ app, running: page.running, next_cursor: page.next_cursor ?? null, scan_capped: Boolean(page.scan_capped) }, undefined);
   return 0;
 }
 
@@ -1292,7 +1325,7 @@ async function open(ctx) {
     url = appUrl(await api.app(link.app));
     if (!url) throw new CliError('no_address', 'The app has no address yet. Deploy it with `cloudploy up`.');
   }
-  if (!out.json) launch(url);
+  if (!out.json) ctx.launch(url);
   out.result({ url, opened: !out.json }, url);
 }
 
