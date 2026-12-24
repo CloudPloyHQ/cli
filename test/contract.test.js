@@ -105,7 +105,7 @@ test('no terminal: link and login name what to pass and never wait for an answer
   assert.equal(login.last.error.message, 'No token on stdin. Pipe one: `printf %s "$TOKEN" | cloudploy login`. Or set CLOUDPLOY_TOKEN and skip `cloudploy login`.');
 
   const keyboard = Object.assign(new PassThrough(), { isTTY: true });
-  for (const [stdout, args] of [[sink(false), ['login', '--token']], [sink(true), ['login', '--token', '--json']]]) {
+  for (const [stdout, args] of [[sink(false), ['login']], [sink(true), ['login', '--json']]]) {
     const err = sink(true);
     assert.equal(await main(args, { env, cwd, stdin: keyboard, stdout, stderr: err }), 2, args.join(' '));
     assert.equal(JSON.parse(stdout.text).error.message, 'No token on stdin. Pipe one: `printf %s "$TOKEN" | cloudploy login`. Or set CLOUDPLOY_TOKEN and skip `cloudploy login`.');
