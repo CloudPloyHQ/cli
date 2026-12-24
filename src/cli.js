@@ -692,6 +692,28 @@ async function steady(pollMs, read) {
   }
 }
 
+async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = Infinity } = {}) {
+  const { api, out, pollMs } = ctx;
+  let after = 0;
+  let step = null;
+  for (;;) {
+    const page = await steady(pollMs, () => api.deployLogs(appUuid, depUuid, after));
+    for (const l of page.lines ?? []) {
+      if (!out.json && l.step !== step) {
+        step = l.step;
+        out.stdout.write(`--- ${step}\n`);
+      }
+      out.log({ deployment: depUuid, seq: l.seq, step: l.step, stream: l.stream, at: l.at, line: l.line }, l.line);
+      after = l.seq;
+    }
+    if (page.next_after) continue;
+    if (page.finished || !follow) break;
+    if (Date.now() >= deadline) return null;
+    await sleep(pollMs);
+  }
+  return api.deployment(depUuid);
+}
+
 const COMMAND_ENDED = {
   failed: (c) => (c.exit_code === null ? `The command did not run: ${c.error}` : `The command exited with code ${c.exit_code}.`),
   timed_out: (c) => `The command was stopped after ${c.timeout_seconds} s, its time limit. Give it longer with --timeout (at most 1800).`,
@@ -738,28 +760,6 @@ async function runCommand(ctx) {
     throw new CliError('command_failed', COMMAND_ENDED[cmd.status]?.(cmd) ?? `The command ended as ${cmd.status}.`, { details: result, exitCode: cmd.exit_code || 1 });
   }
   out.result(result, undefined);
-}
-
-async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = Infinity } = {}) {
-  const { api, out, pollMs } = ctx;
-  let after = 0;
-  let step = null;
-  for (;;) {
-    const page = await steady(pollMs, () => api.deployLogs(appUuid, depUuid, after));
-    for (const l of page.lines ?? []) {
-      if (!out.json && l.step !== step) {
-        step = l.step;
-        out.stdout.write(`--- ${step}\n`);
-      }
-      out.log({ deployment: depUuid, seq: l.seq, step: l.step, stream: l.stream, at: l.at, line: l.line }, l.line);
-      after = l.seq;
-    }
-    if (page.next_after) continue;
-    if (page.finished || !follow) break;
-    if (Date.now() >= deadline) return null;
-    await sleep(pollMs);
-  }
-  return api.deployment(depUuid);
 }
 
 const KINDS = ['postgres', 'mysql', 'redis'];
