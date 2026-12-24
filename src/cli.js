@@ -133,6 +133,14 @@ Commands:
   servers start <id>       Start a stopped server (ids: \`cloudploy servers\`).
   servers stop <id>        Stop a running server. Its apps and databases are down until it
                            is started.
+  registries               The team's private registry logins, without their passwords.
+  registries add <host>    Save a login for a private registry (ghcr.io, docker.io, your own)
+                           after CloudPloy signed in to it once; image apps on that host are
+                           pulled with it. The password or access token is read from stdin
+                           (\`printf %s "$PASSWORD" | cloudploy registries add ghcr.io -u me\`)
+                           or asked for on a terminal; it is never an argument.
+      -u, --username <name>  The registry user name (AWS for Amazon ECR).
+  registries remove <id>   Remove a login, by its id or host.
   metrics                  CPU and memory of a CloudPloy Cloud app, as percent of its size.
       --minutes <n>        The window, 15 to 1440 minutes (default 60).
   previews                 The app's pull request previews and its preview settings.
@@ -206,6 +214,7 @@ const COMMANDS = {
   deployments: { limit: { type: 'string', short: 'n' } },
   metrics: { minutes: { type: 'string' } },
   previews: {},
+  registries: { username: { type: 'string', short: 'u' } },
   open: { console: { type: 'boolean' } },
   domains: { primary: { type: 'boolean' } },
   env: { secret: { type: 'boolean' }, 'from-file': { type: 'string' } },
@@ -284,6 +293,7 @@ export async function main(argv, io = {}) {
       deployments,
       metrics,
       previews,
+      registries,
       open,
       domains,
       env: envCmd,
@@ -321,6 +331,12 @@ function ask(question, { stdin, stderr, hidden = false }) {
   });
 }
 
+async function secret(ctx, question) {
+  const { out, stdin, stderr } = ctx;
+  if (!stdin.isTTY) return (await readAll(stdin)).trim();
+  return out.json ? '' : ask(question, { stdin, stderr, hidden: true });
+}
+
 async function linkedApp(ctx) {
   if (ctx.opts.app) return { app: ctx.opts.app };
   const link = await findLink(ctx.cwd);
@@ -348,13 +364,10 @@ function brief(app) {
 
 async function login(ctx) {
   const { out, stdin, stderr, api } = ctx;
-  let token;
-  if (!stdin.isTTY) {
-    token = (await readAll(stdin)).trim();
-  } else if (!out.json) {
+  if (stdin.isTTY && !out.json) {
     stderr.write(`Make an API token in the CloudPloy console under Settings > API tokens\n(${webBase(ctx.env)}; tick "Allow changes" so it can deploy), then paste it here.\n`);
-    token = await ask('Token: ', { stdin, stderr, hidden: true });
   }
+  const token = await secret(ctx, 'Token: ');
   if (!token) throw new UsageError('No token on stdin. Pipe one: `printf %s "$TOKEN" | cloudploy login`. Or set CLOUDPLOY_TOKEN and skip `cloudploy login`.');
   if (!/^cpo?_\S+$/.test(token)) {
     throw new CliError('invalid_token', 'That is not a CloudPloy API token (they start with cp_). Make one under Settings > API tokens.');
@@ -442,6 +455,49 @@ async function servers(ctx) {
       ? columns(list.map((s) => [String(s.id), s.name, s.status, [s.provider, s.region].filter(Boolean).join(' '), s.instance_type ?? '', s.ip_address ?? '']))
       : 'No servers. Add one on the Servers page of the console, or deploy to CloudPloy Cloud with `cloudploy up`.',
   );
+}
+
+const REGISTRIES = {
+  ls: { args: 0, usage: '`cloudploy registries` takes no argument.' },
+  add: {
+    args: 1,
+    usage: '`cloudploy registries add <host> --username <name>` takes the registry\'s host, such as ghcr.io. The password is read from stdin or asked for, never an argument.',
+  },
+  remove: { args: 1, usage: '`cloudploy registries remove` takes one login: its id or its host.' },
+};
+
+async function registries(ctx) {
+  const { api, out, opts, args } = ctx;
+  const sub = { list: 'ls', rm: 'remove' }[args[0]] ?? args[0] ?? 'ls';
+  const rest = args.slice(1);
+  if (!Object.hasOwn(REGISTRIES, sub)) {
+    throw new UsageError('Use `cloudploy registries`, `registries add <host> --username <name>` or `registries remove <id or host>`. A login is checked when it is added; there is no separate verify.');
+  }
+  if (rest.length !== REGISTRIES[sub].args || (opts.username === undefined) === (sub === 'add')) throw new UsageError(REGISTRIES[sub].usage);
+  const table = (r) =>
+    r.registries.length
+      ? columns(r.registries.map((x) => [String(x.id), x.host, x.username ?? '(unreadable)', x.verified ? 'verified' : 'not verified', x.created_at ?? '']))
+      : ['No registry logins. Add one with `cloudploy registries add <host> --username <name>`.'];
+  try {
+    if (sub === 'ls') {
+      const r = await api.registries();
+      out.result(r, table(r));
+    } else if (sub === 'add') {
+      const password = await secret(ctx, `Password or access token for ${opts.username} at ${rest[0]}: `);
+      if (!password) throw new UsageError('No password on stdin. Pipe it: `printf %s "$PASSWORD" | cloudploy registries add <host> --username <name>`.');
+      const r = await api.addRegistry({ host: rest[0], username: opts.username, password });
+      out.result(r, [`Saved the login for ${rest[0]}. The next deploy of an image from it uses it.`, ...table(r)]);
+    } else {
+      const want = rest[0].toLowerCase();
+      const found = (await api.registries()).registries.find((x) => String(x.id) === want || x.host === want);
+      if (!found) throw new CliError('not_found', `No registry login "${rest[0]}" on this team. \`cloudploy registries\` lists them.`);
+      const r = await api.removeRegistry(found.id);
+      out.result(r, [`Removed the login for ${found.host}. Images already pulled keep running; the next pull from it is anonymous.`, ...table(r)]);
+    }
+  } catch (e) {
+    if (e.status === 404) e.message = 'Private registries are not available for this team yet. The console says more.';
+    throw e;
+  }
 }
 
 async function deleteApp(ctx) {

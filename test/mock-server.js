@@ -19,6 +19,9 @@ export async function startMock() {
     servers: [],
     metrics: [],
     previews: [],
+    registries: [],
+    registryBodies: [],
+    registriesOff: false,
     linkBodies: [],
     lastUpload: new Map(),
     env: new Map(),
@@ -473,6 +476,31 @@ export async function startMock() {
         if (!b) return err(404, 'backup_not_found');
         if (b.status !== 'done') return err(409, 'backup_not_ready');
         return send(202, { ...d, operation: 'restore' });
+      }
+    }
+    if ((p = m(/^\/v1\/registries(?:\/([^/]+))?$/))) {
+      if (state.registriesOff) return err(404, 'not_found');
+      const listed = () => ({ registries: state.registries, can_manage: true });
+      if (!p[1] && req.method === 'GET') return send(200, listed());
+      if (!p[1] && req.method === 'POST') {
+        state.registryBodies.push(body);
+        const host = String(body.host ?? '').trim().toLowerCase();
+        if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) return err(422, 'invalid_registry');
+        if (!body.username || body.username.length > 255) return err(422, 'invalid_username');
+        if (String(body.password ?? '').length < 6) return err(422, 'invalid_password');
+        if (body.password === 'wrong-password') return err(422, 'registry_auth_failed');
+        if (host === 'down.example.com') return err(422, 'registry_unreachable');
+        const had = state.registries.find((r) => r.host === host);
+        if (!had && state.registries.length >= 20) return err(422, 'too_many_registries');
+        const saved = { id: had?.id ?? (state.registrySeq = (state.registrySeq ?? 0) + 1), host, username: body.username, verified: host !== 'registry.example.com', created_at: '2026-12-24T10:00:00Z' };
+        state.registries = [...state.registries.filter((r) => r !== had), saved];
+        return send(200, listed());
+      }
+      const at = state.registries.findIndex((r) => String(r.id) === p[1]);
+      if (p[1] && req.method === 'DELETE') {
+        if (at < 0) return err(404, 'not_found');
+        state.registries.splice(at, 1);
+        return send(200, listed());
       }
     }
     if (req.method === 'GET' && path === '/v1/servers') {
