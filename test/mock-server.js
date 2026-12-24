@@ -32,16 +32,16 @@ export async function startMock() {
     busyOnce: null,
     puts: [],
     scaleBodies: [],
+    commands: new Map(),
+    commandBodies: [],
+    commandRun: { chunks: [''] },
+    commandsOff: false,
     uploadError: null,
     failNext: false,
     finishAfter: 2,
     uploadsOff: false,
     apiOff: false,
     runtime: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }],
-    commands: new Map(),
-    commandBodies: [],
-    commandRun: { chunks: [''] },
-    commandsOff: false,
   };
 
   const server = http.createServer(async (req, res) => {
