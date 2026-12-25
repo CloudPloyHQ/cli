@@ -269,7 +269,11 @@ export async function startMock() {
       const app = state.apps.get(p[1]);
       if (!app) return err(404, 'not_found');
       const sub = `${app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-abc123`;
-      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: { replicas: app.replicas ?? 1 } });
+      return send(200, { ...app, default_url: `https://${sub}.cloudploy.app`, primary_url: `https://${sub}.cloudploy.app`, custom_domains: [], scale: {
+        replicas: app.replicas ?? 1,
+        last_error: app.scaleError ?? null,
+        ...(app.server_id === null || state.ownAutoscale ? { autoscale: app.autoscale ?? null } : {}),
+      } });
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)$/)) && req.method === 'DELETE') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');

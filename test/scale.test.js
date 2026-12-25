@@ -161,6 +161,40 @@ test('scale --autoscale: a Cloud app that cannot autoscale is not told about ser
   assert.deepEqual(r.last.error, { code: 'autoscale_unavailable', message: 'Autoscaling is not available for this app. Give it a fixed number of copies.', status: 422 });
 });
 
+test('status shows the autoscale range and why the last scale failed, when brain returns them', async () => {
+  const dir = await tree({ 'index.html': 'hi' });
+  const uuid = (await run(['up', '--name', 'ranged'], { cwd: dir, env })).last.app.uuid;
+  const app = mock.state.apps.get(uuid);
+  const read = async () => {
+    const out = sink(true);
+    assert.equal(await main(['status'], { env, cwd: dir, stdout: out, stderr: sink(true) }), 0);
+    return out.text.split('\n').filter((l) => /^  (runs on|scale):/.test(l));
+  };
+  const fields = async (cwd = dir) => (await run(['status'], { cwd, env })).last.app;
+
+  assert.deepEqual([(await fields()).autoscale, (await fields()).scale_error], [null, null]);
+  assert.deepEqual(await read(), ['  runs on:  CloudPloy Cloud, 1 copy']);
+
+  await run(['scale', '--autoscale', '1-3'], { cwd: dir, env });
+  app.scaleError = 'The server does not have enough free memory for another copy.';
+  const now = await fields();
+  assert.deepEqual(now.autoscale, { min: 1, max: 3 });
+  assert.equal(now.scale_error, app.scaleError);
+  assert.deepEqual(await read(), ['  runs on:  CloudPloy Cloud, 1 copy, autoscaling from 1 to 3', `  scale:    last scale failed: ${app.scaleError}`]);
+
+  const srv = await tree({ 'index.html': 'hi' });
+  await run(['up', '--name', 'plain-box', '--server', '7'], { cwd: srv, env });
+  const plain = await fields(srv);
+  assert.ok(!('autoscale' in plain), 'brain sends no range for an app on a server without own-server autoscaling');
+  assert.equal(plain.scale_error, null);
+  mock.state.ownAutoscale = true;
+  assert.equal((await fields(srv)).autoscale, null);
+  mock.state.ownAutoscale = false;
+
+  const readme = (await docs()).readme;
+  assert.ok(readme.includes('`uuid`, `name`, `type`, `status`, `url`, `server_id`, `replicas`, `autoscale`, `scale_error`, `last_deployed_at`'));
+});
+
 test('scale: usage errors send nothing; help and README', async () => {
   const dir = await tree({ 'index.html': 'hi' });
   await run(['up', '--name', 'use', '--detach'], { cwd: dir, env });
