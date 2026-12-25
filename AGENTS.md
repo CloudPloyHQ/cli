@@ -71,6 +71,10 @@ Databases: `GET /v1/databases` (`{data}`, no paging), `POST /v1/databases` (`{na
 `GET/POST /v1/databases/{public_id}/backups` (`{data, bucket, enabled, hour, retention_days}`; POST with no body backs up now),
 `POST /v1/databases/{public_id}/backups/{backup}/restore` (`{confirm_name}` → 202, the database) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
 
+OpenTelemetry export: `GET/PUT /v1/apps/{uuid}/otel-export` and `GET/PUT /v1/otel-export` (the team's default). The body is
+`{endpoint?, protocol?, headers?, resource_attributes?, enabled?}`: no `endpoint` removes the setting, `enabled: false` turns an app's export off,
+no `headers` keeps the stored ones while the endpoint is the same, `{}` drops them. The answer is `{source, enabled, endpoint, protocol, header_names, resource_attributes}`, never a header value.
+
 The tar must pass brain's `deploy::upload::check`: no absolute paths or `..`, only files, folders
 and symlinks, symlinks resolved through the archive's own links stay inside, nothing under a link,
 at most 100k entries, 1 GB unpacked, 200 MB packed. `pack.inside` mirrors brain's `inside`.

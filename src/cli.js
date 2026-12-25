@@ -175,6 +175,25 @@ Commands:
                            backup_failed, certificate_failed, disk_nearly_full (default: all).
   alerts channels test <id>    Send a test message. Exits 1 when it does not arrive.
   alerts channels remove <id>  Remove a channel. Email alerts are not affected.
+  otel                     The app's OpenTelemetry export: where its own traces, metrics and
+                           logs go, from the app's setting or the team's default. Header
+                           values are never shown.
+  otel set <endpoint>      Send them to your OpenTelemetry (OTLP) collector or vendor: an
+                           https:// address such as https://otlp.example.com:4318. The app
+                           gets it as OTEL_EXPORTER_OTLP_ENDPOINT and needs an OpenTelemetry
+                           SDK or agent that reads it. A set replaces the setting.
+                           Run \`cloudploy redeploy\` to apply.
+      --protocol <p>       http/protobuf (the default) or grpc.
+      --header <NAME=VALUE>  A header sent with every export, such as Authorization; repeat it
+                           for more (at most 10). Stored encrypted, never printed. Without
+                           it the stored headers stay while the endpoint is the same.
+      --no-headers         Remove the stored headers.
+      --attribute <NAME=VALUE>  A resource attribute; repeat it for more (at most 20). Those
+                           not given again are removed.
+  otel off                 Turn the export off for this app, even when the team has a default.
+  otel remove              Remove the app's own setting; it follows the team's default again.
+      --team               With otel, otel set and otel remove: the team's default, for every
+                           app without its own setting (team owners and admins).
 
 Global options:
   --json                   JSON output (the default when stdout is not a terminal): one object
@@ -257,6 +276,13 @@ const COMMANDS = {
   env: { secret: { type: 'boolean' }, 'from-file': { type: 'string' } },
   scale: { size: { type: 'string' }, autoscale: { type: 'string' }, sleep: { type: 'string' } },
   alerts: { name: { type: 'string' }, types: { type: 'string' } },
+  otel: {
+    team: { type: 'boolean' },
+    protocol: { type: 'string' },
+    header: { type: 'string', multiple: true },
+    'no-headers': { type: 'boolean' },
+    attribute: { type: 'string', multiple: true },
+  },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -349,6 +375,7 @@ export async function main(argv, io = {}) {
       domains,
       env: envCmd,
       alerts,
+      otel,
     }[cmd];
     return (await run(ctx)) ?? 0;
   } catch (e) {
@@ -387,6 +414,12 @@ async function secret(ctx, question) {
   const { out, stdin, stderr } = ctx;
   if (!stdin.isTTY) return (await readAll(stdin)).trim();
   return out.json ? '' : ask(question, { stdin, stderr, hidden: true });
+}
+
+function pair(kv, refusal) {
+  const i = kv.indexOf('=');
+  if (i <= 0) throw new UsageError(refusal);
+  return [kv.slice(0, i), kv.slice(i + 1)];
 }
 
 async function linkedApp(ctx) {
@@ -1255,6 +1288,62 @@ async function alerts(ctx) {
   }
 }
 
+const PROTOCOLS = ['http/protobuf', 'grpc'];
+const OTEL = {
+  show: { args: 0, opts: ['team'] },
+  set: { args: 1, opts: ['team', 'protocol', 'header', 'no-headers', 'attribute'] },
+  off: { args: 0, opts: [] },
+  remove: { args: 0, opts: ['team'] },
+};
+const OTEL_FROM = { app: 'the app\'s own setting', team: 'the team\'s default' };
+
+function otelLines(r, team) {
+  const more = team ? ' --team' : '';
+  if (r.source === 'none') return [`No OpenTelemetry export is set${team ? ' for the team' : ''}. Set one with \`cloudploy otel set <endpoint>${more}\`.`];
+  if (!r.enabled) return ['OpenTelemetry export is off for this app, whatever the team\'s default.'];
+  const attributes = Object.entries(r.resource_attributes).map(([k, v]) => `${k}=${v}`);
+  return [
+    `OpenTelemetry export is on (${OTEL_FROM[r.source]}${team ? ', for apps without their own setting' : ''}).`,
+    `  endpoint:    ${r.endpoint}`,
+    `  protocol:    ${r.protocol}`,
+    `  headers:     ${r.header_names.length ? `${r.header_names.join(', ')} (values are never shown)` : 'none'}`,
+    `  attributes:  ${attributes.join(', ') || 'none'}`,
+  ];
+}
+
+async function otel(ctx) {
+  const { api, out, opts, args } = ctx;
+  const sub = { rm: 'remove' }[args[0]] ?? args[0] ?? 'show';
+  const rest = args.slice(1);
+  if (!Object.hasOwn(OTEL, sub) || rest.length !== OTEL[sub].args) {
+    throw new UsageError('Use `cloudploy otel`, `otel set <endpoint>`, `otel off` or `otel remove`. Add --team for the team\'s default.');
+  }
+  const stray = Object.keys(COMMANDS.otel).find((o) => opts[o] !== undefined && !OTEL[sub].opts.includes(o));
+  if (stray) {
+    throw new UsageError(`--${stray} does not apply to \`cloudploy otel ${sub}\`.${sub === 'off' && stray === 'team' ? ' To remove the team\'s default, run `cloudploy otel remove --team`.' : ''}`);
+  }
+  const body = { set: { endpoint: rest[0] }, off: { enabled: false }, remove: {} }[sub];
+  if (sub === 'set') {
+    if (!/^https:\/\/\S+$/.test(rest[0])) throw new UsageError('The endpoint is an https:// address, such as https://otlp.example.com:4318.');
+    if (opts.protocol !== undefined && !PROTOCOLS.includes(opts.protocol)) throw new UsageError(`--protocol is ${PROTOCOLS.join(' or ')}.`);
+    if (opts.header && opts['no-headers']) throw new UsageError('Give --header or --no-headers, not both.');
+    const pairs = (list) => Object.fromEntries(list.map((kv) => pair(kv, '--header and --attribute take NAME=VALUE.')));
+    if (opts.protocol) body.protocol = opts.protocol;
+    if (opts.header || opts['no-headers']) body.headers = pairs(opts.header ?? []);
+    if (opts.attribute) body.resource_attributes = pairs(opts.attribute);
+  }
+  const app = opts.team ? null : (await linkedApp(ctx)).app;
+  let r;
+  try {
+    r = await api.otelExport(app, body);
+  } catch (e) {
+    if (e.code === 'invalid_input') e.message = 'The endpoint holds ***, a masked secret as `cloudploy otel` shows it. Give the full endpoint; the stored one is kept.';
+    throw e;
+  }
+  const next = body && (app ? 'Run `cloudploy redeploy` to apply.' : 'Redeploy the team\'s apps to apply: `cloudploy redeploy` in each app\'s folder.');
+  out.result({ app, ...r, ...(next ? { next } : {}) }, [...otelLines(r, opts.team), ...(next ? [next] : [])]);
+}
+
 export function launch(url, { platform = process.platform, run = spawn } = {}) {
   if (!/^https?:\/\//i.test(url)) return false;
   const [cmd, ...argv] = platform === 'darwin' ? ['open', url] : platform === 'win32' ? ['rundll32', 'url.dll,FileProtocolHandler', url] : ['xdg-open', url];
@@ -1421,11 +1510,7 @@ async function envCmd(ctx) {
     const file = sub === 'import' ? rest.shift() : opts['from-file'];
     if (sub === 'import' && (!file || rest.length)) throw new UsageError('`cloudploy env import <file>` takes one .env file.');
     const pairs = file === undefined ? [] : await loadEnv(ctx.cwd, file);
-    for (const kv of rest) {
-      const i = kv.indexOf('=');
-      if (i <= 0) throw new UsageError(`"${kv.split('=')[0]}" is not KEY=VALUE.`);
-      pairs.push([kv.slice(0, i), kv.slice(i + 1)]);
-    }
+    pairs.push(...rest.map((kv) => pair(kv, `"${kv.split('=')[0]}" is not KEY=VALUE.`)));
     if (!pairs.length) throw new UsageError('`cloudploy env set KEY=VALUE...`, or --from-file <path>.');
     const variables = [...new Map(pairs)].map(([key, value]) => ({ key, value, is_encrypted: Boolean(opts.secret) }));
     const r = await api.setEnv(app, variables);

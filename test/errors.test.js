@@ -116,6 +116,16 @@ const ROUTES = {
   ],
   'POST /v1/alert-channels/{id}/test': ['insufficient_scope', 'forbidden', 'alert_channels_not_enabled', 'recently_checked', 'unavailable'],
   'DELETE /v1/alert-channels/{id}': ['insufficient_scope', 'forbidden', 'alert_channels_not_enabled'],
+  'GET /v1/apps/{uuid}/otel-export': [...WRITE, 'otel_export_not_enabled'],
+  'PUT /v1/apps/{uuid}/otel-export': [
+    ...WRITE, 'otel_export_not_enabled', 'invalid_otel_endpoint', 'invalid_otel_protocol', 'invalid_otel_headers',
+    'invalid_otel_resource_attributes', 'invalid_input', 'unavailable',
+  ],
+  'GET /v1/otel-export': ['forbidden', 'otel_export_not_enabled'],
+  'PUT /v1/otel-export': [
+    'insufficient_scope', 'forbidden', 'otel_export_not_enabled', 'invalid_otel_endpoint', 'invalid_otel_protocol', 'invalid_otel_headers',
+    'invalid_otel_resource_attributes', 'invalid_input', 'unavailable',
+  ],
 };
 
 test('every code brain returns on the CLI\'s routes has a sentence that says what to do', () => {

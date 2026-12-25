@@ -295,6 +295,11 @@ export class Api {
     return this.request('DELETE', `/v1/alert-channels/${enc(id)}`);
   }
 
+  otelExport(app, body) {
+    const path = app ? `/v1/apps/${enc(app)}/otel-export` : '/v1/otel-export';
+    return body ? this.request('PUT', path, body) : this.get(path);
+  }
+
   linkDatabase(id, body) {
     return this.request('POST', `/v1/databases/${enc(id)}/links`, body);
   }

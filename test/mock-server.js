@@ -27,6 +27,8 @@ export async function startMock() {
     channelBodies: [],
     channelsOff: false,
     channelFails: null,
+    otel: { team: null, apps: new Map(), bodies: [] },
+    otelOff: false,
     lastUpload: new Map(),
     env: new Map(),
     domains: new Map(),
@@ -765,6 +767,42 @@ export async function startMock() {
         state.channels.splice(at, 1);
         return send(204);
       }
+    }
+    if ((p = m(/^\/v1(?:\/apps\/([^/]+))?\/otel-export$/)) && ['GET', 'PUT'].includes(req.method)) {
+      if (p[1] && !state.apps.has(p[1])) return err(404, 'not_found');
+      if (state.otelOff) return err(409, 'otel_export_not_enabled');
+      const o = state.otel;
+      if (req.method === 'PUT') {
+        o.bodies.push(body);
+        const endpoint = (body.endpoint ?? '').trim().replace(/\/+$/, '');
+        const old = p[1] ? o.apps.get(p[1]) : o.team;
+        let saved = body.enabled === false && p[1] ? { endpoint: null } : null;
+        if (endpoint && body.enabled !== false) {
+          if (endpoint.includes('***')) return err(422, 'invalid_input');
+          if (!/^https:\/\/(?=[^/:]*[a-z])[a-z0-9.-]+(:\d+)?(\/[^&|()<>*`;\s]*)?$/i.test(endpoint)) return err(422, 'invalid_otel_endpoint');
+          const protocol = body.protocol ?? 'http/protobuf';
+          if (!['http/protobuf', 'grpc'].includes(protocol)) return err(422, 'invalid_otel_protocol');
+          const ok = (pairs, max) => Object.keys(pairs).length <= max && Object.entries(pairs).every(([k, v]) => /^[A-Za-z0-9._-]{1,100}$/.test(k) && v.length >= 1 && v.length <= 2000);
+          if (body.headers && !ok(body.headers, 10)) return err(422, 'invalid_otel_headers');
+          const resource_attributes = body.resource_attributes ?? {};
+          if (!ok(resource_attributes, 20)) return err(422, 'invalid_otel_resource_attributes');
+          const header_names = body.headers ? Object.keys(body.headers).sort() : old?.endpoint === endpoint ? old.header_names : [];
+          saved = { endpoint, protocol, header_names, resource_attributes };
+        }
+        if (!p[1]) o.team = saved;
+        else if (saved) o.apps.set(p[1], saved);
+        else o.apps.delete(p[1]);
+      }
+      const own = p[1] && o.apps.get(p[1]);
+      const s = own || o.team || {};
+      return send(200, {
+        source: own ? 'app' : o.team ? 'team' : 'none',
+        enabled: Boolean(s.endpoint),
+        endpoint: s.endpoint?.replace(/[A-Za-z0-9_-]{24,}/g, '***') ?? null,
+        protocol: s.protocol ?? null,
+        header_names: s.header_names ?? [],
+        resource_attributes: s.resource_attributes ?? {},
+      });
     }
     if ((p = m(/^\/v1\/databases\/([^/]+)\/links$/)) && req.method === 'POST') {
       const d = state.databases.get(p[1]);
