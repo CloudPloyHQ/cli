@@ -93,7 +93,8 @@ Commands:
   stop                     Stop the app. It keeps its data and settings; its addresses answer
                            503 until it is started.
   start                    Start a stopped app.
-  status                   The app's state, address and latest deploy.
+  status                   The app's state, address, copies and latest deploy; the autoscale
+                           range when it is on, and why the last scale failed.
   deployments              The app's deploys, newest first.
       -n, --limit <n>      How many to show (1 to 100, default 20).
   deployments cancel <uuid>  Cancel a deployment that has not started (still queued). One that
@@ -103,7 +104,9 @@ Commands:
   scale [copies]           Run this many copies of the app (1 to 10, within the plan). Fixed
                            copies turn autoscaling off.
       --size <size>        CloudPloy Cloud: tiny, small, medium or large.
-      --autoscale <min>-<max>  CloudPloy Cloud: run between min and max copies (1 to 3).
+      --autoscale <min>-<max>  Run between min and max copies (1 to 3), by CPU use: on CloudPloy
+                           Cloud, and on the team's own servers for an app without a worker, cron
+                           jobs, a volume or a template.
       --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
   env list                 Variable names (values are never shown).
   env set [KEY=VALUE...]   Add or change variables (--secret stores them encrypted). Values may
@@ -1231,6 +1234,8 @@ async function status(ctx) {
   const url = appUrl(view);
   const where = view.server_id === null || view.server_id === undefined ? 'CloudPloy Cloud' : `server ${view.server_id}`;
   const replicas = view.scale?.replicas;
+  const range = view.scale?.autoscale;
+  const scaleError = view.scale?.last_error;
   out.result(
     {
       app: {
@@ -1241,6 +1246,8 @@ async function status(ctx) {
         url,
         server_id: view.server_id ?? null,
         replicas: replicas ?? null,
+        ...(range === undefined ? {} : { autoscale: range }),
+        ...(scaleError === undefined ? {} : { scale_error: scaleError }),
         last_deployed_at: view.last_deployed_at ?? null,
       },
       latest_deployment: latest
@@ -1252,7 +1259,8 @@ async function status(ctx) {
       `${view.name} (${view.uuid})`,
       `  status:   ${view.status}`,
       `  type:     ${view.type}`,
-      `  runs on:  ${where}${replicas ? `, ${replicas} cop${replicas === 1 ? 'y' : 'ies'}` : ''}`,
+      `  runs on:  ${where}${replicas ? `, ${replicas} cop${replicas === 1 ? 'y' : 'ies'}` : ''}${range ? `, autoscaling from ${range.min} to ${range.max}` : ''}`,
+      ...(scaleError ? [`  scale:    last scale failed: ${scaleError}`] : []),
       `  url:      ${url ?? '(none yet)'}`,
       `  deploy:   ${latest ? `${latest.status} ${latest.uuid} (${latest.created_at ?? ''})` : 'none yet'}`,
     ],
@@ -1430,6 +1438,7 @@ export function launch(url, { platform = process.platform, run = spawn } = {}) {
 }
 
 const SIZES = ['tiny', 'small', 'medium', 'large'];
+const NO_AUTOSCALE_ON_SERVER = 'This app cannot autoscale on its server. An app with a worker, cron jobs, a volume or a template runs a fixed number of copies, and so does every app of a team that keeps no metrics history. Give it a fixed number of copies: `cloudploy scale <copies>`.';
 
 async function scale(ctx) {
   const { api, out, opts, args } = ctx;
@@ -1464,6 +1473,7 @@ async function scale(ctx) {
     if (e.code === 'plan_limit' && e.details?.limit !== undefined) {
       e.message = `The team's plan allows ${e.details.limit} copies of an app. Ask for fewer, or change the plan in the console.`;
     }
+    if (e.code === 'autoscale_unavailable' && (await api.app(app).catch(() => null))?.target === 'server') e.message = NO_AUTOSCALE_ON_SERVER;
     throw e;
   }
   const { app_uuid: _uuid, ...rest } = r;

@@ -56,7 +56,9 @@ one its last deployed upload of the past 7 days, else `upload_required`),
 network error or `idempotency_request_in_progress`; three tries). Error bodies are
 `{"error": "<code>"}`; pass the code through and add its sentence in `src/errors.js`.
 Scale: `POST /v1/apps/{uuid}/scale` (`{replicas, size?, autoscale?: {min, max}, sleep_when_idle?}`; `replicas` is needed unless
-`autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone).
+`autoscale` is given or only `sleep_when_idle` is sent; 202 `scaling`, or 200 `saved` for sleep alone). `autoscale` works for Cloud apps and,
+with brain #770, for an app on the team's own server (`autoscale_cloud_only` while that is off for the team; `autoscale_unavailable` for an app with a
+worker, cron, volume or template, or a team without metrics history). A server app's answer has `autoscale` only when the setting changed, and no `size`.
 
 Custom domains: `GET/POST /v1/apps/{uuid}/domains` (`{domain, is_primary?}`), `POST /v1/apps/{uuid}/domains/{domain}/verify`
 (200 either way; `status` is `verified` or `failed`) and `DELETE /v1/apps/{uuid}/domains/{domain}`.
