@@ -34,7 +34,7 @@ Node.js 20 or newer.
 | `cloudploy restart` | Restarts the app's running copies. |
 | `cloudploy stop` | Stops the app. It keeps its data and settings, and its addresses answer 503 until it is started. |
 | `cloudploy start` | Starts a stopped app. |
-| `cloudploy status` | State, address and latest deploy. |
+| `cloudploy status` | State, address, copies and latest deploy. With autoscaling on it shows the range, and when the last scale failed it says why (for example a copy that did not fit the server's free memory). JSON: `autoscale` is `{min, max}` or null, and is left out for an app on a server whose team has no autoscaling there; `scale_error` is null when the last scale worked. |
 | `cloudploy deployments [-n <count>]` | The app's deploys, newest first: time, state, kind, uuid and message (20 by default, at most 100). |
 | `cloudploy deployments cancel <uuid>` | Cancels a deployment that has not started (still queued, for example behind another deploy). One that started runs to its end: `not_queued`. |
 | `cloudploy open [--console]` | Opens the app (or its console page). |
@@ -70,7 +70,7 @@ Node.js 20 or newer.
 | `cloudploy env set [KEY=VALUE...] [--from-file <path>] [--secret]` | Adds or changes variables. `${{name.VAR}}` references another app's or database's variable in the same environment. `--from-file .env` takes the file's `KEY=VALUE` lines too: single and double quotes (a quoted value may span lines; `\n` in double quotes is a new line), `# comments`, `export KEY=`, and the last of a repeated key. An argument wins over the file. Values are never printed. |
 | `cloudploy env import <file> [--secret]` | Sets the variables of a `.env` file: short for `env set --from-file <file>`. |
 | `cloudploy env unset KEY...` | Removes variables. |
-| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large and `--sleep` stops an idle app until its next request. `--autoscale 1-3` runs between two counts by CPU use, on CloudPloy Cloud and on the team's own servers: one more copy while the CPU is over 60% of a copy's limit (one core on a server), one fewer after 15 minutes under 30%. On a server every copy runs on the app's server, the largest count stays within the plan, and a copy that does not fit the server's free memory is not started. An app on a server with a worker, cron jobs, a volume or a template cannot autoscale (`autoscale_unavailable`), and neither can any app of a team that keeps no metrics history. Fixed copies turn autoscaling off. |
+| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\|off]` | Runs this many copies of the app (1 to 10, within the plan). On CloudPloy Cloud `--size` is tiny, small, medium or large and `--sleep` stops an idle app until its next request. `--autoscale 1-3` runs between two counts by CPU use, on CloudPloy Cloud and on the team's own servers: one more copy while the CPU is over 60% of a copy's limit (one core on a server), one fewer after 15 minutes under 30%. On a server every copy runs on the app's own server and the largest count stays within the plan. A copy that does not fit the server's free memory is not started; `cloudploy status` then says why. An app on a server with a worker, cron jobs, a volume or a template cannot autoscale (`autoscale_unavailable`), and neither can any app of a team that keeps no metrics history. Fixed copies turn autoscaling off. |
 
 Global: `--json`, `--api <url>` (or `CLOUDPLOY_API`), `--app <uuid>` (instead of `.cloudploy.json`).
 `cloudploy --help`, or `--help` after a command, prints the usage. `env ls` and `env rm` are short for
@@ -112,7 +112,7 @@ The read commands print these fields after `ok`. The CLI's tests hold the names.
 |---|---|---|
 | `cloudploy whoami` | `user`, `team`, `token_source`, `api` | The user's name and email; the team's id, name and slug. |
 | `cloudploy apps` | `apps` | `uuid`, `name`, `type`, `status`, `url`, `target`, `server_id`, `last_deployed_at` |
-| `cloudploy status` | `app`, `latest_deployment`, `console_url` | `uuid`, `name`, `type`, `status`, `url`, `server_id`, `replicas`, `last_deployed_at` |
+| `cloudploy status` | `app`, `latest_deployment`, `console_url` | `uuid`, `name`, `type`, `status`, `url`, `server_id`, `replicas`, `autoscale`, `scale_error`, `last_deployed_at` |
 | `cloudploy deployments` | `app`, `deployments` | `uuid`, `app_uuid`, `upload_id`, `status`, `type`, `branch`, `commit_hash`, `commit_message`, `created_at`, `started_at`, `finished_at`, `duration`, `author` |
 | `cloudploy logs` | `app`, `running` | `at`, `line` |
 | `cloudploy logs --build` | `deployment` | `deployment`, `seq`, `step`, `stream`, `at`, `line` |
