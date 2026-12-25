@@ -44,6 +44,7 @@ test('every read command prints the fields the README promises, with --json on a
     'cloudploy whoami', 'cloudploy apps', 'cloudploy status', 'cloudploy deployments', 'cloudploy logs', 'cloudploy logs --build',
     'cloudploy env list', 'cloudploy domains ls', 'cloudploy db ls', 'cloudploy db backups ls main', 'cloudploy servers', 'cloudploy metrics',
     'cloudploy previews', 'cloudploy open', 'cloudploy --version',
+    'cloudploy otel',
   ]);
   for (const [command, fields, item] of rows) {
     const name = ticked(command)[0].replace('cloudploy ', '');
@@ -74,6 +75,7 @@ const COMMANDS = [
   ['db', 'password', 'rotate', 'main'], ['servers'], ['servers', 'start', '7'], ['servers', 'stop', '7'], ['metrics'], ['previews'],
   ['alerts', 'channels'], ['alerts', 'channels', 'add', 'slack', 'https://hooks.slack.com/services/a'], ['alerts', 'channels', 'test', 'ch_1'],
   ['alerts', 'channels', 'remove', 'ch_1'],
+  ['otel'], ['otel', '--team'], ['otel', 'set', 'https://otlp.example.com'], ['otel', 'off'], ['otel', 'remove'],
 ];
 
 test('every command: a refusal is one JSON error with brain\'s code and exit 1, with no terminal and nothing asked', async () => {
