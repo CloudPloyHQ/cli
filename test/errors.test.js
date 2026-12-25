@@ -105,6 +105,16 @@ const ROUTES = {
     ...WRITE, 'backup_not_found', 'databases_not_enabled', 'backups_not_enabled', 'database_not_running', 'backup_not_ready',
     'server_unavailable', 'database_operation_in_progress', 'confirm_name_required',
   ],
+  'GET /v1/databases/{id}': ['databases_not_enabled'],
+  'POST /v1/databases/{id}/imports': [
+    ...WRITE, 'databases_not_enabled', 'database_import_not_enabled', 'backups_not_enabled', 'import_too_large', 'import_not_supported',
+    'invalid_size', 'uploads_unavailable',
+  ],
+  'POST /v1/databases/{id}/imports/{import}/restore': [
+    ...WRITE, 'import_not_found', 'databases_not_enabled', 'database_import_not_enabled', 'backups_not_enabled', 'database_not_running',
+    'server_unavailable', 'high_availability_busy', 'database_operation_in_progress', 'import_not_supported', 'confirm_name_required',
+    'uploads_unavailable',
+  ],
   'POST /v1/databases/{id}/links': [
     ...WRITE, 'app_not_found', 'databases_not_enabled', 'database_deleting', 'already_linked', 'invalid_var_name',
     'var_name_taken', 'different_environment', 'different_server', 'database_managed', 'private_network_required',

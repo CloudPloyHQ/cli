@@ -16,6 +16,13 @@ export async function startMock() {
     databaseBodies: [],
     backups: new Map(),
     restoreBodies: [],
+    importBodies: [],
+    importsOff: null,
+    importPutSize: null,
+    importGone: false,
+    importReads: 2,
+    importError: null,
+    importing: new Map(),
     servers: [],
     metrics: [],
     previews: [],
@@ -638,6 +645,47 @@ export async function startMock() {
         server_name: cloud ? 'CloudPloy Cloud' : 'box', cloud, host: `db-${public_id}`, port: 5432, links: [], created_at: '2026-12-09T13:00:00Z',
       };
       state.databases.set(public_id, d);
+      return send(202, d);
+    }
+    if ((p = m(/^\/v1\/databases\/([^/]+)$/)) && req.method === 'GET') {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      const left = state.importing.get(p[1]);
+      if (left !== undefined) state.importing.set(p[1], left - 1);
+      if (left === 1) {
+        state.importing.delete(p[1]);
+        Object.assign(d, { status: 'running', operation: null, last_error: state.importError });
+      }
+      return send(200, d);
+    }
+    if ((p = m(/^\/v1\/databases\/([^/]+)\/imports(?:\/([^/]+)\/restore)?$/)) && req.method === 'POST') {
+      const d = state.databases.get(p[1]);
+      if (!d) return err(404, 'not_found');
+      const off = state.importsOff;
+      if (off === 'rate_limited') return send(429, { error: off }, { 'retry-after': '3600' });
+      if (off) return err(off === 'uploads_unavailable' ? 503 : 409, off);
+      if (!['postgres', 'mysql'].includes(d.kind)) return err(422, 'import_not_supported');
+      if (!p[2]) {
+        state.importBodies.push(body);
+        if (!Number.isInteger(body.size) || body.size <= 0) return err(422, 'invalid_size');
+        if (body.size > 5 * 1024 ** 3) return err(413, 'import_too_large');
+        const id = randomUUID();
+        state.uploads.set(id, { database: p[1], size: state.importPutSize ?? body.size, body: null });
+        return send(201, {
+          import_id: id,
+          put_url: `${base}/s3/${id}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-SignedHeaders=content-length%3Bhost&X-Amz-Signature=sig`,
+          method: 'PUT',
+          size: body.size,
+          put_expires_at: '2026-12-09T14:00:00Z',
+        });
+      }
+      state.restoreBodies.push(body);
+      if (body.confirm_name !== d.name) return err(422, 'confirm_name_required');
+      if (d.status !== 'running') return err(409, 'database_not_running');
+      const up = state.uploads.get(p[2]);
+      if (state.importGone || up?.database !== p[1] || !up.body) return err(404, 'import_not_found');
+      Object.assign(d, { status: 'restoring', operation: 'restore' });
+      state.importing.set(p[1], state.importReads);
       return send(202, d);
     }
     if ((p = m(/^\/v1\/databases\/([^/]+)\/backups(?:\/([^/]+)\/restore)?$/))) {

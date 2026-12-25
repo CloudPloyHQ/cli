@@ -142,6 +142,16 @@ Commands:
                            Replace the database's data with a finished backup (its id from
                            \`db backups ls\`). The data as it is now is backed up first.
       --confirm <name>     The database's exact name. Needed; there is no prompt.
+  db import <database> <file>
+                           Replace the database's data with a dump file: a pg_dump custom or
+                           plain SQL file for Postgres (made with --no-owner --no-acl), a
+                           mysqldump SQL file for MySQL, as it is or gzipped, at most 5 GB.
+                           Uploads it and shows the progress, then starts the import and
+                           waits for it. Exits 1 if it fails. The data as it is now is backed
+                           up first and put back if the import fails.
+      --confirm <name>     The database's exact name. Needed; there is no prompt.
+      -d, --detach         Return once the import is started; do not wait for it.
+      --timeout <seconds>  Stop waiting after this long and exit 1. The import keeps running.
   db stop <database>       Stop a database. It keeps its data.
   db start <database>      Start a stopped database.
   db password rotate <database>
@@ -235,6 +245,8 @@ const COMMANDS = {
     memory: { type: 'string' },
     confirm: { type: 'string' },
     unlink: { type: 'boolean' },
+    detach: { type: 'boolean', short: 'd' },
+    timeout: { type: 'string' },
   },
   whoami: {},
   app: YES,
@@ -936,6 +948,7 @@ const DB = {
   'backups ls': { args: 1, opts: [], usage: '`cloudploy db backups ls` takes one database: its id or name.' },
   'backups run': { args: 1, opts: [], usage: '`cloudploy db backups run` takes one database: its id or name.' },
   'backups restore': { args: 2, opts: ['confirm'], usage: '`cloudploy db backups restore` takes a database (its id or name) and a backup id.' },
+  import: { args: 2, opts: ['confirm', 'detach', 'timeout'], usage: '`cloudploy db import` takes a database (its id or name) and a dump file.' },
   stop: { args: 1, opts: [], usage: '`cloudploy db stop` takes one database: its id or name.' },
   start: { args: 1, opts: [], usage: '`cloudploy db start` takes one database: its id or name.' },
   'password rotate': { args: 1, opts: [], usage: '`cloudploy db password rotate` takes one database: its id or name.' },
@@ -974,7 +987,7 @@ async function db(ctx) {
   const sub = args.slice(0, words).join(' ').replace(/^list$/, 'ls');
   const rest = args.slice(words);
   if (!Object.hasOwn(DB, sub)) {
-    throw new UsageError('Use `cloudploy db ls`, `db create <name>`, `db link`, `db stop`, `db start`, `db password rotate`, `db delete` or `db backups ls|run|restore`, each with a database.');
+    throw new UsageError('Use `cloudploy db ls`, `db create <name>`, `db link`, `db import`, `db stop`, `db start`, `db password rotate`, `db delete` or `db backups ls|run|restore`, each with a database.');
   }
   if (rest.length !== DB[sub].args) throw new UsageError(DB[sub].usage);
   const stray = Object.keys(COMMANDS.db).find((o) => opts[o] !== undefined && !DB[sub].opts.includes(o));
@@ -1019,6 +1032,7 @@ async function db(ctx) {
     if (!/^\d+$/.test(rest[1])) throw new UsageError('The backup is its id, a number from `cloudploy db backups ls`.');
     if (!opts.confirm) throw new UsageError('A restore replaces the database\'s data with the backup. Pass --confirm <the database\'s name> to go ahead.');
   }
+  if (sub === 'import') return importDump(ctx, rest);
   if (sub === 'delete' && !opts.confirm) throw new UsageError('A delete removes the database and its data for good. Pass --confirm <the database\'s name> to go ahead.');
   const found = await findDatabase(api, rest[0]);
   if (sub === 'delete') {
@@ -1049,6 +1063,64 @@ async function db(ctx) {
         ? columns(data.map((b) => [String(b.id), b.started_at, b.trigger, b.status, b.size_bytes ? mb(b.size_bytes) : b.error ?? '']))
         : `No backups yet. ${daily} Run one now with \`cloudploy db backups run ${found.name}\`.`,
   );
+}
+
+const IMPORT_MAX = 5 * 1024 ** 3;
+const IMPORT_CHECK = '`cloudploy db ls --json` shows its status, and last_error if the import failed.';
+
+async function importDump(ctx, [want, path]) {
+  const { api, out, opts, pollMs } = ctx;
+  if (!opts.confirm) throw new UsageError('An import replaces the database\'s data with the dump. Pass --confirm <the database\'s name> to go ahead.');
+  checkTimeout(opts);
+  const file = resolve(ctx.cwd, path);
+  const size = (await stat(file).then((st) => st.isFile() && st, () => null))?.size;
+  if (size === undefined) throw new UsageError(`${file} is not a file.`);
+  if (!size) throw new UsageError(`${file} is empty. Pick the dump file.`);
+  if (size > IMPORT_MAX) throw new CliError('import_too_large', EXPLAIN.import_too_large);
+  const found = await findDatabase(api, want);
+  const note = (line, more) => (out.json ? out.log({ line, ...more }) : out.info(line));
+  let id;
+  let database = await named(found, async () => {
+    if (opts.confirm !== found.name) throw new CliError('confirm_name_required');
+    if (found.status !== 'running') throw new CliError('database_not_running', EXPLAIN.database_not_running);
+    try {
+      const upload = await api.startImport(found.public_id, size);
+      id = upload.import_id;
+      out.info(`Uploading ${basename(file)} (${mb(size)}) for ${found.name}...`);
+      let bytes = 0;
+      let tenths = 0;
+      await putFile(upload.put_url, file, size, {
+        what: 'dump',
+        again: 'Run `cloudploy db import` again.',
+        sent: (n) => {
+          bytes += n;
+          if (Math.floor((bytes * 10) / size) === tenths) return;
+          tenths = Math.floor((bytes * 10) / size);
+          note(`Uploaded ${tenths * 10}%`, { percent: tenths * 10 });
+        },
+      });
+      return await api.restoreBackup(found.public_id, id, opts.confirm, 'imports');
+    } catch (e) {
+      if (e.code === 'uploads_unavailable') e.message = 'CloudPloy cannot take uploads right now. Try again in a few minutes.';
+      throw e;
+    }
+  });
+  const state = () => ({ database, import: id });
+  if (opts.detach) {
+    out.result({ ...state(), size, next: IMPORT_CHECK }, `Import started. ${IMPORT_CHECK}`);
+    return;
+  }
+  out.info('Import started. The data as it is now is backed up first and put back if the import fails. Linked apps lose their connection while it runs.');
+  const deadline = opts.timeout === undefined ? Infinity : Date.now() + Number(opts.timeout) * 1000;
+  while (database.operation === 'restore') {
+    if (Date.now() >= deadline) {
+      throw new CliError('import_timeout', `The import is still running after ${opts.timeout} s. It was not stopped. ${IMPORT_CHECK}`, { details: state() });
+    }
+    await sleep(pollMs);
+    database = await steady(pollMs, () => api.database(found.public_id));
+  }
+  if (database.last_error) throw new CliError('import_failed', database.last_error, { details: state() });
+  out.result({ ...state(), size }, `Imported ${basename(file)} into ${database.name}.`);
 }
 
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
