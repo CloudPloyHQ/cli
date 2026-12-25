@@ -69,7 +69,7 @@ const ROUTES = {
     'autoscale_changed', 'spend_cap_reached',
   ],
   'GET /v1/apps/{uuid}/domains': [],
-  'POST /v1/apps/{uuid}/domains': [...WRITE, 'teardown_in_progress', 'invalid_domain', 'reserved_domain', 'domain_in_use'],
+  'POST /v1/apps/{uuid}/domains': [...WRITE, 'teardown_in_progress', 'invalid_domain', 'reserved_domain', 'domain_in_use', 'cloudflare_token_rejected', 'cloudflare_unavailable', 'wildcard_needs_cloudflare', 'wildcard_not_on_cloud', 'wildcard_not_primary', 'wildcard_with_waf'],
   'POST /v1/apps/{uuid}/domains/{domain}/verify': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'no_server'],
   'DELETE /v1/apps/{uuid}/domains/{domain}': [...WRITE, 'teardown_in_progress', 'domain_not_found', 'primary_domain'],
   'GET /v1/databases': ['project_not_found', 'environment_not_found', 'databases_not_enabled'],
@@ -81,7 +81,7 @@ const ROUTES = {
   'POST /v1/servers/{id}/stop': [...WRITE, 'server_provisioning', 'operation_in_progress', 'server_terminated', 'not_running', 'unsupported_server'],
   'GET /v1/apps/{uuid}/metrics': ['not_cloud', 'metrics_unavailable'],
   'GET /v1/apps/{uuid}/previews': ['previews_not_enabled'],
-  'POST /v1/apps/{uuid}/domains/{domain}/primary': [...WRITE, 'domain_not_found', 'teardown_in_progress', 'domain_not_verified'],
+  'POST /v1/apps/{uuid}/domains/{domain}/primary': [...WRITE, 'domain_not_found', 'teardown_in_progress', 'domain_not_verified', 'wildcard_not_primary'],
   'DELETE /v1/databases/{id}': [...WRITE, 'databases_not_enabled', 'database_linked', 'used_by_app', 'database_operation_in_progress', 'confirm_name_required'],
   'POST /v1/databases/{id}/stop|start': [
     ...WRITE, 'databases_not_enabled', 'database_busy', 'database_already_stopped', 'database_stopped', 'database_not_stopped',
