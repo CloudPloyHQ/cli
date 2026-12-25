@@ -237,8 +237,16 @@ export class Api {
     return this.request('POST', `/v1/databases/${enc(id)}/backups`);
   }
 
-  restoreBackup(id, backup, name) {
-    return this.request('POST', `/v1/databases/${enc(id)}/backups/${enc(backup)}/restore`, { confirm_name: name });
+  restoreBackup(id, backup, name, from = 'backups') {
+    return this.request('POST', `/v1/databases/${enc(id)}/${from}/${enc(backup)}/restore`, { confirm_name: name });
+  }
+
+  database(id) {
+    return this.get(`/v1/databases/${enc(id)}`);
+  }
+
+  startImport(id, size) {
+    return this.request('POST', `/v1/databases/${enc(id)}/imports`, { size });
   }
 
   deleteDatabase(id, name, unlink) {
@@ -334,7 +342,7 @@ async function* events(body) {
   }
 }
 
-export function putFile(url, file, size) {
+export function putFile(url, file, size, { what = 'archive', again = 'Run `cloudploy up` again.', sent } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === 'http:' ? http : https;
@@ -356,14 +364,16 @@ export function putFile(url, file, size) {
         reject(
           new CliError(
             'upload_failed',
-            `Storage refused the archive (${res.statusCode}${code ? ` ${code}` : ''}). Run \`cloudploy up\` again.`,
+            `Storage refused the ${what} (${res.statusCode}${code ? ` ${code}` : ''}). ${again}`,
             { status: res.statusCode },
           ),
         );
       });
     });
     req.on('timeout', () => req.destroy(new Error('timed out')));
-    req.on('error', (e) => reject(new CliError('upload_failed', `Sending the archive failed (${e.code ?? e.message}). Run \`cloudploy up\` again.`)));
-    createReadStream(file).on('error', (e) => req.destroy(e)).pipe(req);
+    req.on('error', (e) => reject(new CliError('upload_failed', `Sending the ${what} failed (${e.code ?? e.message}). ${again}`)));
+    const body = createReadStream(file).on('error', (e) => req.destroy(e));
+    if (sent) body.on('data', (chunk) => sent(chunk.length));
+    body.pipe(req);
   });
 }

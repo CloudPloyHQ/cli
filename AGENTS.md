@@ -70,6 +70,9 @@ Also: `GET /v1/apps/{uuid}/metrics?minutes=` (Cloud apps; `{minutes, period_seco
 Databases: `GET /v1/databases` (`{data}`, no paging), `POST /v1/databases` (`{name, kind, target, server_id?, version?, memory_mb?}` → 202, the database in `creating`),
 `GET/POST /v1/databases/{public_id}/backups` (`{data, bucket, enabled, hour, retention_days}`; POST with no body backs up now),
 `POST /v1/databases/{public_id}/backups/{backup}/restore` (`{confirm_name}` → 202, the database) and `POST /v1/databases/{public_id}/links` (`{app, var_name?}` → `{database, next}`).
+Import: `POST /v1/databases/{public_id}/imports` (`{size}`, at most 5 GB → 201 `{import_id, put_url}`), the same `PUT` as an app upload (`putFile`), then
+`POST /v1/databases/{public_id}/imports/{import_id}/restore` (`{confirm_name}` → 202, the database with `operation: restore`). `db import` reads
+`GET /v1/databases/{public_id}` until `operation` is no longer `restore`; a `last_error` then means the import failed (`import_failed`).
 
 OpenTelemetry export: `GET/PUT /v1/apps/{uuid}/otel-export` and `GET/PUT /v1/otel-export` (the team's default). The body is
 `{endpoint?, protocol?, headers?, resource_attributes?, enabled?}`: no `endpoint` removes the setting, `enabled: false` turns an app's export off,
