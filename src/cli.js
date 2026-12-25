@@ -146,9 +146,9 @@ Commands:
                            Replace the database's data with a dump file: a pg_dump custom or
                            plain SQL file for Postgres (made with --no-owner --no-acl), a
                            mysqldump SQL file for MySQL, as it is or gzipped, at most 5 GB.
-                           Uploads it with its progress, starts the import and waits for it;
-                           exits 1 if it fails. The data as it is now is backed up first and
-                           put back if the import fails.
+                           Uploads it and shows the progress, then starts the import and
+                           waits for it. Exits 1 if it fails. The data as it is now is backed
+                           up first and put back if the import fails.
       --confirm <name>     The database's exact name. Needed; there is no prompt.
       -d, --detach         Return once the import is started; do not wait for it.
       --timeout <seconds>  Stop waiting after this long and exit 1. The import keeps running.
