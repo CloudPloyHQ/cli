@@ -49,6 +49,8 @@ export async function startMock() {
     uploadsOff: false,
     apiOff: false,
     runtime: [{ at: '2026-12-09T13:01:00Z', line: 'listening on :8080' }],
+    streams: [],
+    scanCapped: false,
     oauth: {
       clients: new Map(),
       requests: new Map(),
@@ -488,8 +490,27 @@ export async function startMock() {
     if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs$/)) && req.method === 'GET') {
       if (!state.apps.has(p[1])) return err(404, 'not_found');
       const since = url.searchParams.get('since');
-      const lines = state.runtime.filter((l) => !since || Date.parse(l.at) > Date.parse(since));
-      return send(200, { running: true, lines: lines.slice(-Number(url.searchParams.get('lines') ?? 100)) });
+      const q = url.searchParams.get('q');
+      const cursor = url.searchParams.get('cursor');
+      if (q !== null && (!q.length || [...q].length > 200)) return err(400, 'invalid_request');
+      const lines = state.runtime.filter((l) => (!since || Date.parse(l.at) > Date.parse(since)) && (q === null || l.line.toLowerCase().includes(q.toLowerCase())));
+      const to = cursor === null ? lines.length : Number(cursor);
+      const from = Math.max(0, to - Number(url.searchParams.get('lines') ?? 100));
+      const searched = q === null && cursor === null ? {} : { ...(from > 0 ? { next_cursor: String(from) } : {}), scan_capped: state.scanCapped };
+      return send(200, { running: true, lines: lines.slice(from, to), ...searched });
+    }
+    if ((p = m(/^\/v1\/apps\/([^/]+)\/runtime-logs\/stream$/)) && req.method === 'GET') {
+      const next = state.streams.shift();
+      if (!state.apps.has(p[1]) || !next) return err(404, 'not_found');
+      if (next.error) return send(next.error[0], { error: next.error[1] }, { 'retry-after': '1' });
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (const chunk of next.chunks) {
+        res.write(chunk);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      if (next.drop) return req.socket.destroy();
+      if (!next.hold) res.end();
+      return;
     }
     if ((p = m(/^\/v1\/apps\/([^/]+)\/domains(?:\/([^/]+)(\/verify|\/primary)?)?$/))) {
       const app = state.apps.get(p[1]);

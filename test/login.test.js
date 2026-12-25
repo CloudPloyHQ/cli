@@ -2,16 +2,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough, Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import test from 'node:test';
 
 import { launch, main } from '../src/cli.js';
 import { locked } from '../src/config.js';
-import { run, sink } from './helpers.js';
+import { keyboard, run, signIn, sink } from './helpers.js';
 import { startMock, TOKEN } from './mock-server.js';
 
 const cfg = () => mkdtemp(join(tmpdir(), 'cloudploy-cfg-'));
-const keyboard = () => Object.assign(new PassThrough(), { isTTY: true });
 const stored = async (dir) => JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'));
 const missing = (dir) => stat(join(dir, 'config.json')).then(() => false, (e) => e.code === 'ENOENT');
 
@@ -20,25 +19,6 @@ async function world(t) {
   t.after(() => mock.close());
   const dir = await cfg();
   return { mock, dir, env: { CLOUDPLOY_CONFIG_DIR: dir, CLOUDPLOY_API: mock.url } };
-}
-
-function browser() {
-  const b = { urls: [], pages: [] };
-  b.open = (url) => {
-    b.urls.push(url);
-    b.done = fetch(url).then(async (r) => b.pages.push({ status: r.status, url: r.url, text: await r.text() }), () => {});
-    return true;
-  };
-  return b;
-}
-
-async function signIn(env, args = [], { tty = true } = {}) {
-  const b = browser();
-  const out = sink(tty);
-  const err = sink(tty);
-  const code = await main(['login', ...args], { env, stdin: keyboard(), stdout: out, stderr: err, launch: b.open });
-  await b.done;
-  return { code, out, err, b };
 }
 
 function secrets(mock) {

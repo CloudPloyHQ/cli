@@ -1,37 +1,22 @@
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 
-import { USER_AGENT, unreachable } from './api.js';
+import { json, reach } from './api.js';
 import { locked, readConfig, writeConfig } from './config.js';
 import { CliError, EXPLAIN, fromApi } from './errors.js';
 
 const CLIENT_NAME = 'Command line tool (CLI)';
 
 async function call(base, path, body, type) {
-  let res;
   try {
-    res = await fetch(`${base}${path}`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': type, 'User-Agent': USER_AGENT },
-      body,
-      signal: AbortSignal.timeout(15_000),
-    });
+    const res = await reach(base, path, { method: 'POST', headers: { 'Content-Type': type }, body, signal: AbortSignal.timeout(15_000) });
+    return json(await res.text());
   } catch (e) {
-    throw unreachable(base, e);
-  }
-  const text = await res.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
-  }
-  if (!res.ok) {
-    const err = fromApi(res.status, data && { error: data.error });
+    if (e.status === undefined) throw e;
+    const err = fromApi(e.status, /^http_\d+$/.test(e.code) ? null : { error: e.code });
     if (err.code === 'not_found') err.message = EXPLAIN.login_off;
     throw err;
   }
-  return data;
 }
 
 async function tokens(base, client, fields) {

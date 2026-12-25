@@ -192,6 +192,8 @@ export const EXPLAIN = {
   protected_key: 'CloudPloy sets that variable itself; choose another name.',
   dangerous_key: 'That variable name would break the container; choose another name.',
   logs_unavailable: 'Logs cannot be read right now. Try again in a minute.',
+  stream_unavailable: 'This app\'s log cannot be followed as a stream. `cloudploy logs --follow` reads it every few seconds instead.',
+  too_many_streams: 'Too many log streams are open for this app, team or server. `cloudploy logs --follow` reads the log every few seconds instead.',
   not_deployed: 'The app has not been deployed yet. Run `cloudploy up`.',
   network_error: 'Could not reach the CloudPloy API. Check the connection (or --api / CLOUDPLOY_API) and try again.',
   api_off: 'CloudPloy answered 404 for the account. The API may not be turned on for the token\'s team. Check the team under Settings > API tokens in the console, or ask CloudPloy support to turn the API on.',
