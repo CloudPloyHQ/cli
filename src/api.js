@@ -7,13 +7,26 @@ import { CliError, EXPLAIN, fromApi } from './errors.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const RETRY = new Set(['network_error', 'idempotency_request_in_progress']);
-const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
+const RENEW_EARLY_MS = 60_000;
+export const USER_AGENT = `cloudploy-cli/${VERSION} node/${process.versions.node}`;
+
+export function unreachable(base, e) {
+  return new CliError('network_error', `Could not reach ${base} (${e.cause?.code ?? e.name}). Check the connection, or --api / CLOUDPLOY_API.`);
+}
 
 export class Api {
-  constructor({ base, token, retryMs = 1000 }) {
+  constructor({ base, token, retryMs = 1000, renew, expiresAt }) {
     this.base = base;
     this.token = token;
     this.retryMs = retryMs;
+    this.renew = renew;
+    this.expiresAt = expiresAt;
+  }
+
+  async renewToken() {
+    const config = await this.renew(this.token);
+    this.token = config.token;
+    this.expiresAt = config.oauth.expires_at;
   }
 
   async request(method, path, body) {
@@ -29,8 +42,9 @@ export class Api {
     }
   }
 
-  async send(method, path, body, key) {
+  async send(method, path, body, key, renewed = false) {
     if (!this.token) throw new CliError('not_logged_in', EXPLAIN.not_logged_in);
+    if (this.renew && Date.now() > this.expiresAt - RENEW_EARLY_MS) await this.renewToken();
     const headers = {
       Authorization: `Bearer ${this.token}`,
       Accept: 'application/json',
@@ -47,7 +61,7 @@ export class Api {
         signal: AbortSignal.timeout(60_000),
       });
     } catch (e) {
-      throw new CliError('network_error', `Could not reach ${this.base} (${e.cause?.code ?? e.name}). Check the connection, or --api / CLOUDPLOY_API.`);
+      throw unreachable(this.base, e);
     }
     const text = await res.text();
     let data;
@@ -55,6 +69,10 @@ export class Api {
       data = text ? JSON.parse(text) : null;
     } catch {
       data = null;
+    }
+    if (res.status === 401 && this.renew && !renewed) {
+      await this.renewToken();
+      return this.send(method, path, body, key, true);
     }
     if (!res.ok) {
       const retry = Number(res.headers.get('retry-after')) || undefined;

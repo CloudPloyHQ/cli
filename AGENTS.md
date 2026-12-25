@@ -9,11 +9,15 @@ not a terminal is part of the contract.
 - `bin/cloudploy.js`: the executable (checks Node >= 20, calls `src/cli.js`).
 - `src/cli.js`: argument parsing and every command.
 - `src/api.js`: brain's public API client and the presigned S3 PUT (`putFile`).
+- `src/auth.js`: browser sign-in as an OAuth public client of brain (`/oauth/register`, `/oauth/authorize`,
+  `/oauth/token`, `/oauth/revoke`): PKCE, the loopback callback, refresh rotation under the config lock.
 - `src/pack.js`: folder walk, `.gitignore`/`.cloudployignore` matching, symlink check, gzip tar.
 - `src/tar.js`: the ustar/PAX writer (and a reader the tests use).
 - `src/envfile.js`: the `.env` reader for `env set --from-file`.
 - `src/errors.js`: brain error codes with their one-line explanations.
-- `src/config.js`: `~/.config/cloudploy/config.json` (token, 0600) and `.cloudploy.json` links.
+- `src/config.js`: `~/.config/cloudploy/config.json` (token, 0600, written by rename) and `.cloudploy.json` links.
+  `locked` is the lock every config change takes: a `config.json.lock.<n>` file, where a waiter takes over a
+  free or dead lock by creating `<n+1>` exclusively, so nothing live is ever removed. One such file stays behind.
 - `test/`: `node:test` suites; `test/mock-server.js` fakes brain and S3 for the end-to-end tests.
 
 Plain ESM JavaScript, no build step. One dependency (`ignore`). Keep it that way unless a

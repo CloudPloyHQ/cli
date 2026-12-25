@@ -6,10 +6,12 @@ import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 
 import { Api, putFile } from './api.js';
+import { browserLogin, renew, revoke } from './auth.js';
 import {
   apiBase,
   configPath,
   findLink,
+  locked,
   readConfig,
   readLink,
   removeConfig,
@@ -31,10 +33,17 @@ const HELP = `cloudploy ${VERSION}: deploy a local folder or a ready image to Cl
 Usage: cloudploy <command> [options]
 
 Commands:
-  login                    Store an API token (made under Settings > API tokens in the console).
-                           Reads the token from stdin when stdin is not a terminal; asks
-                           for it only on a terminal without --json.
-  logout                   Forget the stored token.
+  login                    Sign in through the browser: approve the CLI for one team there.
+      --no-browser         Print the address instead of opening it. Needed without a terminal
+                           and with JSON output; the address is then a log line with a url.
+      --read-only          Ask for read access only (default: reading and changes).
+      --timeout <seconds>  How long to wait for the approval (default 300).
+      --token              Store an API token instead (made under Settings > API tokens in the
+                           console). Reads it from stdin when stdin is not a terminal, which
+                           also works without --token; asks for it only on a terminal without
+                           --json.
+  logout                   Forget the stored sign-in or token; a browser sign-in is also ended
+                           on CloudPloy.
   whoami                   Show the token's user and team.
   apps                     List the team's apps.
   apps delete              Delete the linked app for good: its containers, files, custom
@@ -192,7 +201,7 @@ const GLOBAL = {
 const YES = { yes: { type: 'boolean', short: 'y' } };
 
 const COMMANDS = {
-  login: {},
+  login: { token: { type: 'boolean' }, 'no-browser': { type: 'boolean' }, 'read-only': { type: 'boolean' }, timeout: { type: 'string' } },
   logout: {},
   db: {
     var: { type: 'string' },
@@ -295,8 +304,18 @@ export async function main(argv, io = {}) {
       return 0;
     }
     const tok = await storedToken(env);
-    const api = new Api({ base: await apiBase(opts.api, env), token: tok.token, retryMs: pollMs });
-    const ctx = { api, out, opts, args: parsed.positionals.slice(1), env, cwd, stdin, stderr, pollMs, tokenSource: tok.source };
+    const base = await apiBase(opts.api, env);
+    if (tok.oauth && tok.oauth.issuer !== base && cmd !== 'login' && cmd !== 'logout') {
+      throw new CliError('wrong_server', `This sign-in is for ${tok.oauth.issuer}, not ${base}. Run \`cloudploy login\` for that server, or leave out --api and CLOUDPLOY_API.`);
+    }
+    const api = new Api({
+      base,
+      token: tok.token,
+      retryMs: pollMs,
+      renew: tok.oauth && ((used) => renew(used, env)),
+      expiresAt: tok.oauth?.expires_at,
+    });
+    const ctx = { api, out, opts, args: parsed.positionals.slice(1), env, cwd, stdin, stderr, pollMs, tokenSource: tok.source, launch: io.launch ?? launch };
     const run = {
       login,
       logout,
@@ -390,7 +409,12 @@ function brief(app) {
 }
 
 async function login(ctx) {
-  const { out, stdin, stderr, api } = ctx;
+  const { out, stdin, stderr, opts } = ctx;
+  const browser = !opts.token && (opts['no-browser'] || (stdin.isTTY && !out.json));
+  if (browser) return signIn(ctx);
+  if (opts['no-browser'] || opts['read-only'] || opts.timeout !== undefined) {
+    throw new UsageError('--no-browser, --read-only and --timeout are for signing in through the browser. Without a terminal, or with JSON output, add --no-browser; with --token leave them out.');
+  }
   if (stdin.isTTY && !out.json) {
     stderr.write(`Make an API token in the CloudPloy console under Settings > API tokens\n(${webBase(ctx.env)}; tick "Allow changes" so it can deploy), then paste it here.\n`);
   }
@@ -399,27 +423,55 @@ async function login(ctx) {
   if (!/^cpo?_\S+$/.test(token)) {
     throw new CliError('invalid_token', 'That is not a CloudPloy API token (they start with cp_). Make one under Settings > API tokens.');
   }
-  api.token = token;
+  await remember(ctx, { token });
+}
+
+async function signIn(ctx) {
+  const { out, opts, api } = ctx;
+  checkTimeout(opts);
+  const show = (url) => {
+    const opened = !opts['no-browser'] && ctx.launch(url);
+    const lead = opened ? 'Opening the browser to sign in. If it does not open, go to:' : 'Open this address in a browser to sign in:';
+    out.log({ line: `${lead.slice(0, -1)}: ${url}`, url }, `${lead}\n${url}`);
+  };
+  const { scope, ...creds } = await browserLogin({
+    base: api.base,
+    scope: opts['read-only'] ? 'read' : 'read write',
+    seconds: Number(opts.timeout ?? 300),
+    show,
+  });
+  await remember(ctx, creds, scope.split(' ').includes('write') ? 'write' : 'read');
+}
+
+async function remember(ctx, { token, oauth }, access) {
+  const { out, api } = ctx;
+  Object.assign(api, { token, renew: undefined });
   const account = await api.account();
-  const config = await readConfig(ctx.env);
-  config.token = token;
-  if (ctx.opts.api) config.api = api.base;
-  const path = await writeConfig(config, ctx.env);
+  const path = await locked(ctx.env, async () => {
+    const config = await readConfig(ctx.env);
+    if (config.oauth) await revoke(config.oauth);
+    Object.assign(config, { token, oauth });
+    if (ctx.opts.api) config.api = api.base;
+    return writeConfig(config, ctx.env);
+  });
   if (ctx.env.CLOUDPLOY_TOKEN) out.warn('CLOUDPLOY_TOKEN is set and takes precedence over the stored token.');
   out.result(
-    { user: account.user, team: account.team, config: path },
-    `Logged in as ${account.user.email} on team ${account.team.name} (${account.team.slug}). Token stored in ${path}.`,
+    { user: account.user, team: account.team, config: path, ...(access ? { access } : {}) },
+    `Logged in as ${account.user.email} on team ${account.team.name} (${account.team.slug})${access ? `, ${access === 'write' ? 'changes allowed' : 'read only'}` : ''}. Token stored in ${path}.`,
   );
 }
 
 async function logout(ctx) {
-  const config = await readConfig(ctx.env);
-  const had = Boolean(config.token);
-  delete config.token;
-  if (Object.keys(config).length) await writeConfig(config, ctx.env);
-  else await removeConfig(ctx.env);
+  const { token, oauth, revoked } = await locked(ctx.env, async () => {
+    const { token, oauth, ...rest } = await readConfig(ctx.env);
+    const revoked = oauth && (await revoke(oauth));
+    if (Object.keys(rest).length) await writeConfig(rest, ctx.env);
+    else await removeConfig(ctx.env);
+    return { token, oauth, revoked };
+  });
   if (ctx.env.CLOUDPLOY_TOKEN) ctx.out.warn('CLOUDPLOY_TOKEN is still set in the environment.');
-  ctx.out.result({ logged_out: had }, had ? `Logged out (${configPath(ctx.env)}).` : 'No stored token.');
+  if (revoked === false) ctx.out.warn(`The sign-in could not be ended on CloudPloy. Remove it under Connected apps: ${webBase(ctx.env)}/account/connected-apps`);
+  ctx.out.result({ logged_out: Boolean(token), ...(oauth ? { revoked } : {}) }, token ? `Logged out (${configPath(ctx.env)}).` : 'No stored token.');
 }
 
 async function whoami(ctx) {
@@ -1170,11 +1222,11 @@ async function alerts(ctx) {
   }
 }
 
-function launch(url) {
-  const [cmd, argv] =
-    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
+export function launch(url, { platform = process.platform, run = spawn } = {}) {
+  if (!/^https?:\/\//i.test(url)) return false;
+  const [cmd, ...argv] = platform === 'darwin' ? ['open', url] : platform === 'win32' ? ['rundll32', 'url.dll,FileProtocolHandler', url] : ['xdg-open', url];
   try {
-    const child = spawn(cmd, argv, { stdio: 'ignore', detached: true });
+    const child = run(cmd, argv, { stdio: 'ignore', detached: true });
     child.on('error', () => {});
     child.unref();
     return true;

@@ -1,10 +1,13 @@
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 const DEFAULT_API = 'https://brain.cloudploy.com';
 const DEFAULT_WEB = 'https://cloudploy.com';
 const LINK_FILE = '.cloudploy.json';
+const LOCK = 'config.json.lock.';
+const LOCK_STALE_MS = 30_000;
 
 function configDir(env = process.env) {
   if (env.CLOUDPLOY_CONFIG_DIR) return env.CLOUDPLOY_CONFIG_DIR;
@@ -29,9 +32,48 @@ export async function writeConfig(config, env = process.env) {
   const dir = configDir(env);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = configPath(env);
-  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  await chmod(path, 0o600);
+  const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  await rename(tmp, path);
   return path;
+}
+
+async function lockGenerations(dir) {
+  const names = await readdir(dir);
+  return names.filter((n) => n.startsWith(LOCK) && /^\d+$/.test(n.slice(LOCK.length))).map((n) => Number(n.slice(LOCK.length))).sort((a, b) => a - b);
+}
+
+export async function locked(env, run) {
+  const dir = configDir(env);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = (generation) => join(dir, `${LOCK}${generation}`);
+  let mine;
+  for (;;) {
+    const seen = await lockGenerations(dir);
+    const top = seen.at(-1) ?? 0;
+    const touched = await stat(file(top)).then((s) => s.mtimeMs, () => 0);
+    if (Date.now() - touched < LOCK_STALE_MS) {
+      await new Promise((r) => setTimeout(r, 25));
+      continue;
+    }
+    mine = file(top + 1);
+    try {
+      await (await open(mine, 'wx')).close();
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      continue;
+    }
+    if ((await lockGenerations(dir)).at(-1) === top + 1) {
+      await Promise.all(seen.map((g) => rm(file(g), { force: true })));
+      break;
+    }
+    await rm(mine, { force: true });
+  }
+  try {
+    return await run();
+  } finally {
+    await utimes(mine, 0, 0).catch(() => {});
+  }
 }
 
 export async function removeConfig(env = process.env) {
@@ -41,7 +83,7 @@ export async function removeConfig(env = process.env) {
 export async function token(env = process.env) {
   if (env.CLOUDPLOY_TOKEN) return { token: env.CLOUDPLOY_TOKEN.trim(), source: 'env' };
   const c = await readConfig(env);
-  return c.token ? { token: c.token, source: 'config' } : { token: undefined, source: undefined };
+  return c.token ? { token: c.token, source: 'config', oauth: c.oauth } : { token: undefined, source: undefined };
 }
 
 export async function apiBase(flag, env = process.env) {
