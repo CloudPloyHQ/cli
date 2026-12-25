@@ -66,7 +66,7 @@ const ROUTES = {
     ...WRITE, ...BUSY, 'not_deployed', 'restart_in_progress', 'app_stopped', 'scale_in_progress', 'invalid_replicas',
     'invalid_size', 'one_copy', 'plan_limit', 'cloud_unavailable', 'size_not_allowed', 'limit_reached', 'invalid_autoscale',
     'autoscale_cloud_only', 'autoscale_unavailable', 'sleep_unavailable', 'server_memory_low', 'cloud_host_full',
-    'autoscale_changed', 'spend_cap_reached',
+    'autoscale_changed', 'spend_cap_reached', 'command_in_progress',
   ],
   'GET /v1/apps/{uuid}/domains': [],
   'POST /v1/apps/{uuid}/domains': [...WRITE, 'teardown_in_progress', 'invalid_domain', 'reserved_domain', 'domain_in_use', 'cloudflare_token_rejected', 'cloudflare_unavailable', 'wildcard_needs_cloudflare', 'wildcard_not_on_cloud', 'wildcard_not_primary', 'wildcard_with_waf'],
@@ -147,6 +147,12 @@ test('a code without a sentence still names the status and the code', () => {
   assert.equal(e.code, 'brand_new_code');
   assert.equal(e.message, 'CloudPloy answered 418 (brand_new_code).');
   assert.equal(e.exitCode, 1);
+});
+
+test('autoscale refusals do not say an app on a server can never autoscale', () => {
+  assert.equal(EXPLAIN.autoscale_cloud_only, 'Autoscaling on the team\'s own servers is not available for this team yet. Give the app a fixed number of copies.');
+  assert.equal(EXPLAIN.autoscale_unavailable, 'Autoscaling is not available for this app. Give it a fixed number of copies.');
+  assert.equal(EXPLAIN.command_in_progress, 'A one-off command of this app is queued or running. Wait for it to end, then try again.');
 });
 
 test('billing refusals say where to fix them', () => {

@@ -100,6 +100,67 @@ test('scale: brain\'s refusals pass through', async () => {
   assert.equal(r.last.error.code, 'not_found');
 });
 
+const ON_SERVER = 'This app cannot autoscale on its server. An app with a worker, cron jobs, a volume or a template runs a fixed number of copies, and so does every app of a team that keeps no metrics history. Give it a fixed number of copies: `cloudploy scale <copies>`.';
+
+test('scale --autoscale: an app on one of the team\'s own servers', async () => {
+  const dir = await tree({ 'index.html': 'hi' });
+  const uuid = (await run(['up', '--name', 'box-app', '--server', '7'], { cwd: dir, env })).last.app.uuid;
+  const app = mock.state.apps.get(uuid);
+  const auto = () => run(['scale', '--autoscale', '2-3'], { cwd: dir, env });
+  const say = async (...args) => {
+    const out = sink(true);
+    const err = sink(true);
+    const code = await main(['scale', ...args], { env, cwd: dir, stdout: out, stderr: err });
+    return code === 0 ? out.text : err.text;
+  };
+
+  let r = await auto();
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.last.error, { code: 'autoscale_cloud_only', message: 'Autoscaling on the team\'s own servers is not available for this team yet. Give the app a fixed number of copies.', status: 422 });
+
+  mock.state.ownAutoscale = true;
+  r = await auto();
+  assert.deepEqual(r.last.error, { code: 'autoscale_unavailable', message: ON_SERVER, status: 422 }, 'the team keeps no metrics history');
+
+  mock.state.metricsHistory = true;
+  app.shared = true;
+  r = await auto();
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.last.error, { code: 'autoscale_unavailable', message: ON_SERVER, status: 422 }, 'a worker, cron, volume or template');
+  assert.equal(await say('--autoscale', '1-2'), `error [autoscale_unavailable]: ${ON_SERVER}\n`);
+  assert.equal(app.autoscale, undefined);
+  app.shared = false;
+
+  r = await run(['scale', '--size', 'small', '--autoscale', '1-2'], { cwd: dir, env });
+  assert.equal(r.last.error.code, 'invalid_size');
+  mock.state.maxReplicas = 2;
+  r = await auto();
+  assert.equal(r.last.error.code, 'plan_limit');
+  assert.equal(r.last.error.message, 'The team\'s plan allows 2 copies of an app. Ask for fewer, or change the plan in the console.');
+  mock.state.maxReplicas = 3;
+
+  r = await auto();
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual(sent(), { autoscale: { min: 2, max: 3 } });
+  assert.deepEqual(r.json, [{ ok: true, app: uuid, status: 'scaling', replicas: 2, max_replicas: 3, autoscale: { min: 2, max: 3 } }]);
+  assert.equal(await say('--autoscale', '1-3'), 'Scaling to 2 copies, autoscaling from 1 to 3. Check it with `cloudploy status`.\n');
+
+  r = await run(['scale', '1'], { cwd: dir, env });
+  assert.deepEqual(sent(), { replicas: 1 });
+  assert.deepEqual(r.json, [{ ok: true, app: uuid, status: 'scaling', replicas: 1, max_replicas: 3, autoscale: null }], 'fixed copies turn autoscaling off');
+  assert.equal(await say('2'), 'Scaling to 2 copies. Check it with `cloudploy status`.\n');
+  mock.state.ownAutoscale = false;
+});
+
+test('scale --autoscale: a Cloud app that cannot autoscale is not told about servers', async () => {
+  const dir = await tree({ 'index.html': 'hi' });
+  const uuid = (await run(['up', '--name', 'own-service'], { cwd: dir, env })).last.app.uuid;
+  mock.state.apps.get(uuid).ownService = true;
+  const r = await run(['scale', '--autoscale', '1-2'], { cwd: dir, env });
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.last.error, { code: 'autoscale_unavailable', message: 'Autoscaling is not available for this app. Give it a fixed number of copies.', status: 422 });
+});
+
 test('scale: usage errors send nothing; help and README', async () => {
   const dir = await tree({ 'index.html': 'hi' });
   await run(['up', '--name', 'use', '--detach'], { cwd: dir, env });
@@ -114,4 +175,9 @@ test('scale: usage errors send nothing; help and README', async () => {
   assert.match(help, /\n  scale \[copies\] +/);
   for (const flag of ['--size <size>', '--autoscale <min>-<max>', '--sleep on|off']) assert.ok(help.includes(flag), flag);
   assert.ok(readme.includes('| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\\|off]` |'));
+  assert.match(help, /--autoscale <min>-<max>  Run between min and max copies \(1 to 3\), by CPU use: on CloudPloy\n +Cloud, and on the team's own servers for an app without a worker, cron\n +jobs, a volume or a template\.\n/);
+  assert.ok(!help.includes('--autoscale <min>-<max>  CloudPloy Cloud:'));
+  const row = readme.split('\n').find((l) => l.startsWith('| `cloudploy scale '));
+  assert.match(row, /`--autoscale 1-3` runs between two counts by CPU use, on CloudPloy Cloud and on the team's own servers/);
+  assert.match(row, /An app on a server with a worker, cron jobs, a volume or a template cannot autoscale \(`autoscale_unavailable`\)/);
 });

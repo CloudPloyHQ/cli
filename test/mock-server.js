@@ -41,6 +41,9 @@ export async function startMock() {
     busyOnce: null,
     puts: [],
     scaleBodies: [],
+    maxReplicas: 3,
+    ownAutoscale: false,
+    metricsHistory: false,
     commands: new Map(),
     commandBodies: [],
     commandRun: { chunks: [''] },
@@ -401,22 +404,26 @@ export async function startMock() {
       if (!app) return err(404, 'not_found');
       state.scaleBodies.push(body);
       const cloud = app.server_id === null;
+      const had = Boolean(app.autoscale);
       const shape = () => ({
         app_uuid: p[1],
         replicas: app.replicas ?? 1,
-        max_replicas: 3,
+        max_replicas: state.maxReplicas,
         ...(cloud ? { size: app.size ?? 'tiny', autoscale: app.autoscale ?? null, sleep_when_idle: app.sleep ?? true } : {}),
+        ...(!cloud && state.ownAutoscale && (had || app.autoscale) ? { autoscale: app.autoscale ?? null } : {}),
       });
       if (body.sleep_when_idle !== undefined) app.sleep = body.sleep_when_idle;
       if (body.sleep_when_idle !== undefined && body.replicas === undefined && !body.size && !body.autoscale) {
         return send(200, { ...shape(), status: 'saved' });
       }
-      if (body.autoscale && !cloud) return err(422, 'autoscale_cloud_only');
+      if (body.autoscale && !cloud && !state.ownAutoscale) return err(422, 'autoscale_cloud_only');
+      if (body.autoscale && (cloud ? app.ownService : app.shared)) return err(422, 'autoscale_unavailable');
       if (body.replicas === undefined && !body.autoscale) return err(422, 'invalid_replicas');
       if (![...state.deployments.values()].some((d) => d.app_uuid === p[1])) return err(409, 'not_deployed');
       if (body.size && !cloud) return err(422, 'invalid_size');
+      if (body.autoscale && !cloud && !state.metricsHistory) return err(422, 'autoscale_unavailable');
       const n = body.replicas ?? Math.min(Math.max(app.replicas ?? 1, body.autoscale.min), body.autoscale.max);
-      if (n > 3) return send(422, { error: 'plan_limit', limit: 3 });
+      if ((!cloud && body.autoscale ? body.autoscale.max : n) > state.maxReplicas) return send(422, { error: 'plan_limit', limit: state.maxReplicas });
       Object.assign(app, { replicas: n, size: body.size ?? app.size, autoscale: body.autoscale ?? null });
       return send(202, { ...shape(), status: 'scaling' });
     }
