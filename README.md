@@ -1,5 +1,7 @@
 # cloudploy
 
+[![CloudPloy MCP connector](https://glama.ai/mcp/connectors/com.cloudploy/cloudploy/badges/score.svg)](https://glama.ai/mcp/connectors/com.cloudploy/cloudploy)
+
 Deploy a local folder to [CloudPloy](https://cloudploy.com) with no Git: `cloudploy up` packs the
 folder, uploads it and deploys it, and streams the deploy log. Made for coding agents as much as
 for people: when stdout is not a terminal every command prints JSON.
