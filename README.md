@@ -132,7 +132,8 @@ The read commands print these fields after `ok`. The CLI's tests hold the names.
 
 `app` is the app's uuid, except in `status`; in `otel --team` it is null. `latest_deployment` in `status` has `uuid`, `status`,
 `created_at`, `finished_at` and `commit_message`, or is null before the first deploy. A deployment's
-`status` is `queued`, `running`, `success`, `failed` or `cancelled`.
+`status` is `queued`, `running`, `success`, `failed` or `cancelled`. CloudPloy removes a deployment's log 90 days after it ended;
+`logs --build` and `logs --deployment` then print no log lines and add `log_removed: true` to the result.
 
 ## Exit codes
 

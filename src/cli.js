@@ -877,8 +877,9 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
   const { api, out, pollMs } = ctx;
   let after = 0;
   let step = null;
+  let page;
   for (;;) {
-    const page = await steady(pollMs, () => api.deployLogs(appUuid, depUuid, after));
+    page = await steady(pollMs, () => api.deployLogs(appUuid, depUuid, after));
     for (const l of page.lines ?? []) {
       if (!out.json && l.step !== step) {
         step = l.step;
@@ -892,7 +893,8 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
     if (Date.now() >= deadline) return null;
     await sleep(pollMs);
   }
-  return api.deployment(depUuid);
+  if (page.log_removed) out.info('The log was removed 90 days after this deployment ended.');
+  return { ...await api.deployment(depUuid), log_removed: page.log_removed };
 }
 
 const COMMAND_ENDED = {
@@ -1172,7 +1174,7 @@ async function logs(ctx) {
     const dep = opts.deployment ? { uuid: opts.deployment } : await api.latestDeployment(app);
     if (!dep) throw new CliError('not_deployed', EXPLAIN.not_deployed);
     const final = await followDeploy(ctx, app, dep.uuid, { follow: Boolean(opts.follow) });
-    out.result({ deployment: { uuid: final.uuid, status: final.status } }, `Deployment ${final.uuid}: ${final.status}.`);
+    out.result({ deployment: { uuid: final.uuid, status: final.status }, log_removed: final.log_removed }, `Deployment ${final.uuid}: ${final.status}.`);
     return 0;
   }
   let lines = 100;
