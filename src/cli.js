@@ -893,7 +893,7 @@ async function followDeploy(ctx, appUuid, depUuid, { follow = true, deadline = I
     if (Date.now() >= deadline) return null;
     await sleep(pollMs);
   }
-  if (page.log_removed) out.info('The log was removed 90 days after this deployment ended.');
+  if (page.log_removed) out.info('This log is no longer stored. Logs are kept for at most 90 days.');
   return { ...await api.deployment(depUuid), log_removed: page.log_removed };
 }
 
