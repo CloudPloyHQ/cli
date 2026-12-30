@@ -69,7 +69,7 @@ test('logs --since: bad values and --build are usage errors that send nothing; h
   assert.ok((await readFile(new URL('../README.md', import.meta.url), 'utf8')).includes('[--since <time>]'));
 });
 
-test('logs --deployment: a log removed after 90 days is said in one line, and as log_removed in JSON', async () => {
+test('logs --deployment: a log no longer stored is said in one line, and as log_removed in JSON', async () => {
   const old = [...mock.state.deployments.values()].at(-1);
   const read = async (tty) => {
     const out = sink(tty);
@@ -86,7 +86,7 @@ test('logs --deployment: a log removed after 90 days is said in one line, and as
   assert.deepEqual(JSON.parse((await read(false)).out.trimEnd().split('\n').at(-1)), { ok: true, deployment });
 
   old.logRemoved = true;
-  assert.deepEqual(await read(true), { out: ended, err: 'The log was removed 90 days after this deployment ended.\n' });
+  assert.deepEqual(await read(true), { out: ended, err: 'This log is no longer stored. Logs are kept for at most 90 days.\n' });
   const json = await read(false);
   assert.deepEqual(json.out.trimEnd().split('\n').map((l) => JSON.parse(l)), [{ ok: true, deployment, log_removed: true }]);
   assert.equal(json.err, '');
