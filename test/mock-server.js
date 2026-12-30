@@ -387,6 +387,7 @@ export async function startMock() {
     if ((p = m(/^\/v1\/apps\/([^/]+)\/deployments\/([^/]+)\/logs$/)) && req.method === 'GET') {
       const dep = state.deployments.get(p[2]);
       if (!dep || dep.app_uuid !== p[1]) return err(404, 'not_found');
+      if (dep.logRemoved) return send(200, { lines: [], next_after: null, finished: true, log_removed: true });
       const after = Number(url.searchParams.get('after') ?? 0);
       dep.polls += 1;
       const all = [
