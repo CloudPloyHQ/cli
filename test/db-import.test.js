@@ -145,6 +145,18 @@ test('db import: refused before anything is uploaded', async () => {
   assert.equal(mock.state.puts.length, puts);
 });
 
+test('db import: a dropped upload starts again, its progress too, and the whole dump arrives', async () => {
+  database('ab12cd34', 'main');
+  mock.state.putFaults = ['drop'];
+  const r = await imported('main', 'dump.sql.gz', '--confirm', 'main');
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.ok(mock.state.uploads.get(mock.state.puts.at(-1).id).body.equals(DUMP));
+  const percents = r.json.filter((l) => l.percent !== undefined).map((l) => l.percent);
+  assert.deepEqual(percents.slice(-TENTHS.length), TENTHS);
+  assert.equal(Math.max(...percents), 100);
+  assert.match(r.stderr, /^warning: Sending the dump failed \(\w+\)\. Sending it again from the start \(try 2 of 3\)\.\n$/);
+});
+
 test('db import: an upload storage refuses, or one that is gone at the restore, changes nothing', async () => {
   const d = database('ab12cd34', 'main');
   mock.state.importPutSize = 1;

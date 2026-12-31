@@ -47,6 +47,8 @@ export async function startMock() {
     dropForever: false,
     busyOnce: null,
     puts: [],
+    putFaults: [],
+    putTries: 0,
     scaleBodies: [],
     maxReplicas: 3,
     ownAutoscale: false,
@@ -87,6 +89,14 @@ export async function startMock() {
   };
 
   const server = http.createServer(async (req, res) => {
+    const fault = req.method === 'PUT' && req.url.startsWith('/s3/') && (state.putTries += 1) && state.putFaults.shift();
+    if (fault === 'drop') return req.once('data', () => req.socket.destroy());
+    if (fault) {
+      req.resume();
+      const [status, code] = [fault, 'Fault'].flat();
+      res.writeHead(status, { 'content-type': 'application/xml' });
+      return res.end(`<Error><Code>${code}</Code></Error>`);
+    }
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks);
@@ -530,6 +540,13 @@ export async function startMock() {
         await new Promise((r) => setTimeout(r, 5));
       }
       if (next.drop) return req.socket.destroy();
+      if (next.pings) {
+        for (let i = 0; i < next.pings; i += 1) {
+          await new Promise((r) => setTimeout(r, 50));
+          res.write(': ping\n\n');
+        }
+        res.write(next.after);
+      }
       if (!next.hold) res.end();
       return;
     }
