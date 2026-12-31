@@ -33,10 +33,11 @@ export function json(text) {
 }
 
 export class Api {
-  constructor({ base, token, retryMs = 1000, renew, expiresAt }) {
+  constructor({ base, token, retryMs = 1000, quietMs = 45_000, renew, expiresAt }) {
     this.base = base;
     this.token = token;
     this.retryMs = retryMs;
+    this.quietMs = quietMs;
     this.renew = renew;
     this.expiresAt = expiresAt;
   }
@@ -182,14 +183,29 @@ export class Api {
     return this.get(`/v1/apps/${enc(app)}/runtime-logs${query(params)}`);
   }
 
-  async *runtimeLogStream(app, params, lastEventId) {
-    const res = await this.open('GET', `/v1/apps/${enc(app)}/runtime-logs/stream${query(params)}`, {
-      headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
-    });
+  async *runtimeLogStream(app, params, lastEventId, alive) {
+    const silent = new AbortController();
+    let missed = 0;
+    const watch = setInterval(() => {
+      missed += 1;
+      if (missed === 3) silent.abort();
+    }, this.quietMs / 3);
+    const heard = () => {
+      missed = 0;
+      watch.refresh();
+      alive();
+    };
     try {
-      yield* events(res.body);
+      const res = await this.open('GET', `/v1/apps/${enc(app)}/runtime-logs/stream${query(params)}`, {
+        headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
+        signal: silent.signal,
+      });
+      yield* events(res.body, heard);
     } catch (e) {
+      if (e instanceof CliError) throw e;
       throw new CliError('network_error', `The log stream from ${this.base} broke (${e.cause?.code ?? e.name}).`);
+    } finally {
+      clearInterval(watch);
     }
   }
 
@@ -323,11 +339,12 @@ function query(params = {}) {
   return q.size ? `?${q}` : '';
 }
 
-async function* events(body) {
+async function* events(body, heard) {
   const decoder = new TextDecoder();
   let rest = '';
   let event = {};
   for await (const chunk of body) {
+    heard();
     const lines = (rest + decoder.decode(chunk, { stream: true })).split(/\r?\n/);
     rest = lines.pop();
     for (const line of lines) {
@@ -342,7 +359,7 @@ async function* events(body) {
   }
 }
 
-export function putFile(url, file, size, { what = 'archive', again = 'Run `cloudploy up` again.', sent } = {}) {
+function put(url, file, size, what, sent) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === 'http:' ? http : https;
@@ -351,29 +368,47 @@ export function putFile(url, file, size, { what = 'archive', again = 'Run `cloud
       headers: { 'Content-Length': String(size) },
       timeout: 15 * 60_000,
     });
+    const body = createReadStream(file);
+    const failed = (e, again) => reject({ why: `Sending the ${what} failed (${e.code ?? e.message}).`, again });
+    let status;
     req.on('response', (res) => {
+      status = res.statusCode;
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve();
-          return;
-        }
-        const body = Buffer.concat(chunks).toString('utf8');
-        const code = /<Code>([^<]+)<\/Code>/.exec(body)?.[1];
-        reject(
-          new CliError(
-            'upload_failed',
-            `Storage refused the ${what} (${res.statusCode}${code ? ` ${code}` : ''}). ${again}`,
-            { status: res.statusCode },
-          ),
-        );
+      if (status >= 200 && status < 300) {
+        resolve();
+        return;
+      }
+      res.on('close', () => {
+        const code = /<Code>([^<]+)<\/Code>/.exec(Buffer.concat(chunks).toString('utf8'))?.[1];
+        reject({ why: `Storage refused the ${what} (${status}${code ? ` ${code}` : ''}).`, again: status >= 500 || (status === 400 && code === 'RequestTimeout'), status });
       });
     });
     req.on('timeout', () => req.destroy(new Error('timed out')));
-    req.on('error', (e) => reject(new CliError('upload_failed', `Sending the ${what} failed (${e.code ?? e.message}). ${again}`)));
-    const body = createReadStream(file).on('error', (e) => req.destroy(e));
-    if (sent) body.on('data', (chunk) => sent(chunk.length));
+    req.on('error', (e) => {
+      if (!status) failed(e, true);
+    });
+    req.on('close', () => body.destroy());
+    body.on('error', (e) => {
+      failed(e, false);
+      req.destroy();
+    });
+    let bytes = 0;
+    if (sent) body.on('data', (chunk) => sent(bytes += chunk.length));
     body.pipe(req);
   });
+}
+
+export async function putFile(url, file, size, { what = 'archive', again = 'Run `cloudploy up` again.', sent, warn, retryMs = 2000 } = {}) {
+  const expires = Date.now() + (Number(new URL(url).searchParams.get('X-Amz-Expires')) * 1000 || Infinity);
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await put(url, file, size, what, sent);
+    } catch (e) {
+      const pause = retryMs * 4 ** (tries - 1);
+      if (tries === 3 || !e.again || Date.now() + pause >= expires) throw new CliError('upload_failed', `${e.why} ${again}`, { status: e.status });
+      warn?.(`${e.why} Sending it again from the start (try ${tries + 1} of 3).`);
+      await new Promise((r) => setTimeout(r, pause));
+    }
+  }
 }

@@ -1,11 +1,12 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { EXPLAIN } from '../src/errors.js';
 import { startMock, TOKEN } from './mock-server.js';
+import { putFile } from '../src/api.js';
 import { run, tree } from './helpers.js';
 
 let mock;
@@ -104,4 +105,75 @@ test('the idempotency codes have sentences', () => {
   for (const code of ['invalid_idempotency_key', 'idempotency_key_reused', 'idempotency_request_in_progress', 'request_too_large']) {
     assert.match(EXPLAIN[code], /^[A-Z].*\.$/, code);
   }
+});
+
+const upload = async (name, ...faults) => {
+  Object.assign(mock.state, { putFaults: faults, putTries: 0 });
+  const puts = mock.state.puts.length;
+  const r = await run(['up', '--name', name, '--detach'], { cwd: await tree({ 'index.html': '<h1>hi</h1>' }), env });
+  return { ...r, tries: mock.state.putTries, stored: mock.state.puts.length - puts, uploads: posts(/\/uploads$/).length };
+};
+
+test('an upload the network drops is sent again from the start to the same address, and says so', async () => {
+  const r = await upload('dropped', 'drop', 'drop');
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual([r.tries, r.stored, r.uploads], [3, 1, 1]);
+  assert.equal(r.last.upload.size, mock.state.puts.at(-1).size);
+  assert.match(r.stderr, /^warning: Sending the archive failed \(\w+\)\. Sending it again from the start \(try 2 of 3\)\.\nwarning: Sending the archive failed \(\w+\)\. Sending it again from the start \(try 3 of 3\)\.\n$/);
+});
+
+test('an upload that is dropped three times ends with upload_failed, and nothing is deployed', async () => {
+  const r = await upload('gone', 'drop', 'drop', 'drop', 'drop');
+  mock.state.putFaults = [];
+  assert.equal(r.code, 1);
+  assert.equal(r.tries, 3);
+  assert.equal(r.last.error.code, 'upload_failed');
+  assert.match(r.last.error.message, /^Sending the archive failed \(\w+\)\. Run `cloudploy up` again\.$/);
+  assert.equal(posts(/\/deploy$/).length, 0);
+});
+
+test('storage that is down is asked again; a refusal is not', async () => {
+  const busy = await upload('busy', 503, 500);
+  assert.equal(busy.code, 0, busy.stdout + busy.stderr);
+  assert.deepEqual([busy.tries, busy.stored], [3, 1]);
+  assert.match(busy.stderr, /^warning: Storage refused the archive \(503 Fault\)\. Sending it again/);
+  for (const status of [400, 403, 404]) {
+    const r = await upload(`no${status}`, status);
+    assert.equal(r.tries, 1);
+    assert.deepEqual(r.last.error, { code: 'upload_failed', message: `Storage refused the archive (${status} Fault). Run \`cloudploy up\` again.`, status });
+    assert.equal(r.stderr, '');
+  }
+});
+
+test('an upload that stalled (400 RequestTimeout) is sent again', async () => {
+  const r = await upload('stalled', [400, 'RequestTimeout']);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual([r.tries, r.stored, r.uploads], [2, 1, 1]);
+  assert.equal(r.stderr, 'warning: Storage refused the archive (400 RequestTimeout). Sending it again from the start (try 2 of 3).\n');
+});
+
+test('any other 400, and RequestTimeout with another status, fails at once', async () => {
+  for (const [status, code] of [[400, 'BadDigest'], [403, 'RequestTimeout']]) {
+    const r = await upload(`bad${status}`, [status, code]);
+    assert.equal(r.code, 1);
+    assert.equal(r.tries, 1);
+    assert.deepEqual(r.last.error, { code: 'upload_failed', message: `Storage refused the archive (${status} ${code}). Run \`cloudploy up\` again.`, status });
+  }
+});
+
+test('putFile: no second try once the signed address has expired, or when the file cannot be read', async () => {
+  const dir = await tree({});
+  await writeFile(`${dir}/f`, 'x');
+  const put = (query, file = `${dir}/f`) => {
+    Object.assign(mock.state, { putFaults: ['drop'], putTries: 0 });
+    return putFile(`${mock.url}/s3/none?${query}`, file, 1, { retryMs: 1100 });
+  };
+  await assert.rejects(put('X-Amz-Expires=1'), { code: 'upload_failed', message: /^Sending the archive failed/ });
+  assert.equal(mock.state.putTries, 1);
+  await assert.rejects(put('X-Amz-Expires=60'), { status: 403 });
+  assert.equal(mock.state.putTries, 2);
+  const at = Date.now();
+  await assert.rejects(put('X-Amz-Expires=60', `${dir}/missing`), { message: /ENOENT/ });
+  assert.ok(Date.now() - at < 1000);
+  mock.state.putFaults = [];
 });

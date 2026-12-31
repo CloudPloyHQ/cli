@@ -359,6 +359,7 @@ export async function main(argv, io = {}) {
       base,
       token: tok.token,
       retryMs: pollMs,
+      quietMs: Number(env.CLOUDPLOY_QUIET_MS) || undefined,
       renew: tok.oauth && ((used) => renew(used, env)),
       expiresAt: tok.oauth?.expires_at,
     });
@@ -684,7 +685,7 @@ async function link(ctx) {
 }
 
 async function up(ctx) {
-  const { api, out, opts, args, env } = ctx;
+  const { api, out, opts, args, env, pollMs } = ctx;
   if (args.length > 1) throw new UsageError('`cloudploy up` takes one folder.');
   const dir = resolve(ctx.cwd, args[0] ?? '.');
   const st = await stat(dir).catch(() => null);
@@ -782,7 +783,7 @@ async function up(ctx) {
 
     const upload = await api.createUpload(app.uuid, packed.size);
     out.info(`Uploading ${mb(packed.size)}...`);
-    await putFile(upload.put_url, packed.file, packed.size);
+    await putFile(upload.put_url, packed.file, packed.size, { warn: (m) => out.warn(m), retryMs: pollMs });
     const deployment = await api.deploy(app.uuid, upload.upload_id);
     const cUrl = consoleUrl(env, team, app.uuid);
     out.info(`Deploying ${app.name} (deployment ${deployment.uuid})${cUrl ? `: ${cUrl}` : ''}`);
@@ -861,13 +862,21 @@ async function redeploy(ctx) {
   return finishDeploy(ctx, app, deployment, { app: brief(app), source, console_url: cUrl });
 }
 
+const OUTAGE_MS = 7 * 60_000;
+
 async function steady(pollMs, read) {
-  for (let failures = 0; ;) {
+  let failures = 0;
+  let heardAt;
+  const alive = () => {
+    failures = 0;
+    heardAt = Date.now();
+  };
+  for (;;) {
     try {
-      return await read();
+      return await read(alive);
     } catch (e) {
       if (e.code === 'rate_limited') await sleep((e.retryAfter ?? 5) * 1000);
-      else if ((e.code === 'network_error' || (e.status ?? 0) >= 500) && ++failures <= 5) await sleep(pollMs * failures);
+      else if ((e.code === 'network_error' || (e.status ?? 0) >= 500) && (++failures <= 5 || Date.now() - heardAt < OUTAGE_MS)) await sleep(pollMs * Math.min(failures, 5));
       else throw e;
     }
   }
@@ -1092,13 +1101,13 @@ async function importDump(ctx, [want, path]) {
       const upload = await api.startImport(found.public_id, size);
       id = upload.import_id;
       out.info(`Uploading ${basename(file)} (${mb(size)}) for ${found.name}...`);
-      let bytes = 0;
       let tenths = 0;
       await putFile(upload.put_url, file, size, {
         what: 'dump',
         again: 'Run `cloudploy db import` again.',
-        sent: (n) => {
-          bytes += n;
+        warn: (m) => out.warn(m),
+        retryMs: pollMs,
+        sent: (bytes) => {
           if (Math.floor((bytes * 10) / size) === tenths) return;
           tenths = Math.floor((bytes * 10) / size);
           note(`Uploaded ${tenths * 10}%`, { percent: tenths * 10 });
@@ -1142,8 +1151,8 @@ const POLL_INSTEAD = ['stream_unavailable', 'too_many_streams', 'not_found'];
 async function streamLogs(ctx, app, params, print) {
   const { api, out, pollMs } = ctx;
   let last;
-  const read = async () => {
-    for await (const event of api.runtimeLogStream(app, params, last)) {
+  const read = async (alive) => {
+    for await (const event of api.runtimeLogStream(app, params, last, alive)) {
       const data = JSON.parse(event.data);
       if (event.event === 'line') {
         print(data);

@@ -106,6 +106,36 @@ test('logs --follow: a stream that breaks or is rate limited is opened again fro
   assert.equal(polls(r).length, 0);
 });
 
+test('logs --follow: a stream that goes silent is opened again from the last line; pings keep one open', async () => {
+  const quiet = { mock, dir, env: { ...env, CLOUDPLOY_QUIET_MS: '600' } };
+  mock.state.streams = [
+    { chunks: [line(1, 'boot'), 'event: line\nid: x\ndata: {"at"'], hold: true },
+    { chunks: [line(2, 'back')], pings: 20, after: line(3, 'still the same stream'), hold: true },
+  ];
+  let r = await follow([], has('still the same stream'), quiet);
+  assert.deepEqual(r.json.map((l) => l.line), ['boot', 'back', 'still the same stream']);
+  assert.deepEqual(streams(r).map((q) => q.headers['last-event-id']), [undefined, T(1)]);
+  assert.equal(polls(r).length, 0);
+
+  mock.state.streams = [{ chunks: [line(1, 'boot')], hold: true }];
+  mock.state.runtime = [{ at: T(1), line: 'boot' }, { at: T(2), line: 'polled' }];
+  r = await follow([], has('polled'), quiet);
+  assert.deepEqual(r.json.map((l) => l.line), ['boot', 'polled'], 'the stream was switched off meanwhile');
+  assert.equal(streams(r).length, 2);
+  assert.equal(polls(r)[0].query, `?lines=500&since=${encodeURIComponent(T(1))}`);
+});
+
+test('logs --follow: more than five breaks in a row do not end it once lines came', async () => {
+  mock.state.streams = [{ chunks: [line(1, 'boot')], drop: true }, ...Array(7).fill({ error: [503, 'logs_unavailable'] }), { chunks: [line(2, 'back')], hold: true }];
+  const r = await follow([], has('back'));
+  assert.deepEqual(r.json.map((l) => l.line), ['boot', 'back']);
+  mock.state.streams = Array(9).fill({ error: [503, 'logs_unavailable'] });
+  const never = await run(['logs', '--follow'], { cwd: dir, env });
+  assert.equal(never.last.error.code, 'logs_unavailable');
+  assert.equal(mock.state.streams.length, 3);
+  mock.state.streams = [];
+});
+
 test('logs --follow: an app that is not running is polled until it prints again', async () => {
   mock.state.streams = [{ chunks: [end('not_running')] }, { chunks: [line(9, 'never read')] }];
   mock.state.runtime = [{ at: T(6), line: 'up again' }];

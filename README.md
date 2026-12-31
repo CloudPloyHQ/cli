@@ -150,6 +150,13 @@ for a log that is no longer stored, `logs --build` and `logs --deployment` print
 A request that creates or deploys is tried up to three times when the network fails. Each one carries an
 `Idempotency-Key`, so a retry gets the first answer back and never makes a second app or deploy.
 
+An upload (`up`, `db import`) that the network drops, or that storage answers with a 5xx or with
+`400 RequestTimeout` (the connection stalled), is sent again from the start, up to three times in all,
+with a warning each time. Any other refusal (4xx) is not tried again.
+
+`logs --follow` opens the stream again when nothing, not even CloudPloy's 15-second ping, arrived for
+45 seconds, and goes on after the last line it printed. It gives up after 7 minutes without a byte.
+
 ## What gets uploaded
 
 The folder as a gzip tar, built the way CloudPloy checks it: relative paths only, files, folders
