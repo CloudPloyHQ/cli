@@ -27,7 +27,7 @@ Node.js 20 or newer.
 | `cloudploy apps delete [-y, --yes]` | Deletes the linked app (or `--app <uuid>`) for good: its containers, files, custom domains and DNS records. On a terminal it asks for the app's name; with no terminal, or with `--json`, it needs `--yes`. It also removes the folder's `.cloudploy.json`. Team owners and admins only. |
 | `cloudploy servers` | Lists the team's servers: id, name, state, provider and region, size and address. The id is what `--server` takes. Needs no linked folder. |
 | `cloudploy link [app]` | Links the folder to an app (uuid or name) in `.cloudploy.json`; on a terminal it lists the team's apps. |
-| `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [-d, --detach] [--timeout s] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
+| `cloudploy up [dir] [--cloud \| --server <id>] [--name n] [-d, --detach] [--timeout s] [--dry-run]` | Packs the folder (honouring `.gitignore`, nested ones too, and `.cloudployignore`; `.git` is always left out, and `node_modules` when CloudPloy installs it itself), creates and links an app on first use (CloudPloy Cloud by default), uploads, deploys and streams the log. Exits 1 if the deploy fails. At most 200 MB packed. |
 | `cloudploy up --image <ref> [--port n]` | Runs a public registry image (`nginx:1.27`, `ghcr.io/owner/app:v2`) instead of uploading: creates and links an image app on first use (named after the image, port 80 by default); in a linked image app folder it switches to the new image. Nothing is uploaded. |
 | `cloudploy redeploy [-d, --detach] [--timeout s]` | Deploys the linked app again, uploading nothing: its Git branch, or for an app without one its last uploaded folder (uploads are kept 7 days; after that brain answers `upload_required` and `cloudploy up` uploads it again). Use it after `env set`. Streams the log; exits 1 if the deploy fails. |
 | `cloudploy run [--timeout s] [--] <command>` | Runs a one-off command (`cloudploy run php artisan migrate:status`, `cloudploy run -- ls -la`) as one `sh -c` line in a new container of the app's current release, with its variables and volume, never in the container that serves traffic. Prints the output as it grows and exits with the command's exit code. `--timeout` stops it after 1 to 1800 seconds (300 by default). One command at a time per app; Ctrl-C cancels it. For apps on the team's own servers (`commands_unavailable_on_cloud` on CloudPloy Cloud). JSON: each output line as `{"type": "log", "command": "<id>", "line": "..."}`, then `{"ok": true, "app", "command"}` with the command's `id`, `status`, `exit_code` and times. |
@@ -155,8 +155,17 @@ A request that creates or deploys is tried up to three times when the network fa
 The folder as a gzip tar, built the way CloudPloy checks it: relative paths only, files, folders
 and symbolic links. Links are stored as links (never followed); a link that points outside the
 folder is left out with a warning. Everything `.gitignore` leaves out stays out, and
-`.cloudployignore` (same syntax) can add rules or bring files back with `!`. `node_modules` is
-uploaded unless an ignore file leaves it out. `cloudploy up --dry-run` lists what would go.
+`.cloudployignore` (same syntax) can add rules or bring files back with `!`. `cloudploy up --dry-run` lists what
+would go.
+
+`node_modules` at the top of the folder is left out when CloudPloy installs those packages itself:
+`package.json` lists dependencies and a lockfile is beside it. The command says so in one line. To
+upload it anyway, add the line `!node_modules` to `.cloudployignore`. It is always uploaded when Git
+tracks any file in it, when an ignore file has any other line about it, when `package.json` bundles
+packages or points into it, and when the top of the folder has a Dockerfile, a Compose file, a
+Nixpacks, Railpack or Staticfile config, or another language's project file (such as `composer.json`,
+`requirements.txt` or `go.mod`). A `node_modules` in a subfolder, such as a monorepo package, is
+uploaded unless an ignore file leaves it out.
 
 ## Licence
 

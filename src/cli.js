@@ -224,7 +224,8 @@ Environment:
 
 Files: config.json in the config folder (the token, mode 0600) and .cloudploy.json in a linked
 folder (app uuid and team, safe to commit).
-Uploads honour .gitignore (nested ones too) and .cloudployignore, and always leave out .git.`;
+Uploads honour .gitignore (nested ones too) and .cloudployignore, and always leave out .git.
+node_modules is left out when CloudPloy installs it from your lockfile; !node_modules in .cloudployignore uploads it.`;
 
 const GLOBAL = {
   json: { type: 'boolean' },
