@@ -1,7 +1,8 @@
-import { createReadStream, createWriteStream } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { lstat, readFile, readdir, readlink, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
@@ -18,6 +19,14 @@ const MAX_HOPS = 40;
 
 const ALWAYS = new Set(['.git']);
 const IGNORE_FILES = ['.gitignore', '.cloudployignore'];
+const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+const OTHER_BUILD = new RegExp([
+  'dockerfile|containerfile|^(docker-)?compose(\\..*)?\\.ya?ml$|^(nixpacks|railpack)\\.(toml|json)$|^staticfile$',
+  '^(composer\\.json|gemfile|manage\\.py|requirements\\.txt|pyproject\\.toml|pipfile|go\\.mod|mix\\.exs|cargo\\.toml|pom\\.xml|build\\.gradle(\\.kts)?|deno\\.jsonc?)$',
+  '\\.(php|csproj|fsproj|vbproj|sln)$',
+].join('|'), 'i');
+const VENDORED = /"bundled?Dependencies"|"(file|link|portal):(\.\/)?node_modules/;
+const REINSTALLED = 'CloudPloy installs the packages from your lockfile. To upload the folder too, add the line !node_modules to .cloudployignore';
 
 async function matcherFor(root, rel) {
   let text = '';
@@ -27,7 +36,7 @@ async function matcherFor(root, rel) {
     } catch {
     }
   }
-  return text.trim() ? { base: rel, ig: ignore().add(text) } : null;
+  return text.trim() ? { base: rel, ig: ignore().add(text), text } : null;
 }
 
 function ignored(matchers, rel, isDir) {
@@ -65,6 +74,29 @@ export function inside(dir, target, links) {
   return true;
 }
 
+function tracked(root) {
+  let dir = resolve(root);
+  while (!existsSync(join(dir, '.git'))) {
+    if (dir === dirname(dir)) return false;
+    dir = dirname(dir);
+  }
+  return new Promise((done) => {
+    execFile('git', ['-c', 'core.fsmonitor=false', 'ls-files', '--', 'node_modules'], { cwd: root }, (e, stdout) => done(Boolean(e || stdout)));
+  });
+}
+
+async function reinstalled(root, names) {
+  if (!names.some((n) => LOCKFILES.includes(n)) || names.some((n) => OTHER_BUILD.test(n))) return false;
+  try {
+    const text = await readFile(join(root, 'package.json'), 'utf8');
+    const { dependencies, devDependencies } = JSON.parse(text);
+    if (VENDORED.test(text) || !Object.keys({ ...dependencies, ...devDependencies }).length) return false;
+  } catch {
+    return false;
+  }
+  return !(await tracked(root));
+}
+
 export async function collect(root) {
   const entries = [];
   const skipped = [];
@@ -85,6 +117,10 @@ export async function collect(root) {
       }
       const isDir = st.isDirectory();
       if (ignored(here, path, isDir)) continue;
+      if (isDir && path === 'node_modules' && !m?.text.includes('node_modules') && (await reinstalled(root, names))) {
+        skipped.unshift({ path, reason: REINSTALLED });
+        continue;
+      }
       if (name.includes('\\') || Buffer.byteLength(path) > MAX_PATH) {
         skipped.push({ path, reason: 'name not accepted (a backslash, or longer than 4096 bytes)' });
         continue;

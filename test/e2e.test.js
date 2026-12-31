@@ -115,6 +115,23 @@ test('up --dry-run lists the upload without a token', async () => {
   assert.deepEqual(r.last.paths.sort(), ['.cloudployignore', '.gitignore', 'index.js', 'package.json'].sort());
 });
 
+test('up and up --dry-run say once that node_modules is left out and how to include it', async () => {
+  const files = { 'package.json': '{"dependencies":{"dep":"1"}}', 'yarn.lock': '', 'index.js': 'x', 'node_modules/dep/i.js': 'x' };
+  const line = 'warning: left out node_modules: CloudPloy installs the packages from your lockfile. To upload the folder too, add the line !node_modules to .cloudployignore\n';
+  const dir = await tree(files);
+  let r = await run(['up', '--dry-run'], { cwd: dir, env });
+  assert.equal(r.stderr, line);
+  assert.deepEqual(r.last.paths, ['index.js', 'package.json', 'yarn.lock']);
+  assert.equal(r.last.skipped[0].path, 'node_modules');
+  r = await run(['up', '--name', 'lean', '--detach'], { cwd: dir, env });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(r.stderr, line);
+  assert.equal(r.last.upload.files, 4);
+  r = await run(['up', '--dry-run'], { cwd: await tree({ ...files, '.cloudployignore': '!node_modules\n' }), env });
+  assert.equal(r.stderr, '');
+  assert.ok(r.last.paths.includes('node_modules/dep/i.js'));
+});
+
 test('link, status, logs, env and open on a linked folder', async () => {
   const made = await run(['up', '--detach', '--name', 'linked'], { cwd: await project(), env });
   const uuid = made.last.app.uuid;
