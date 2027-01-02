@@ -107,7 +107,9 @@ Commands:
       --autoscale <min>-<max>  Run between min and max copies (1 to 3), by CPU use: on CloudPloy
                            Cloud, and on the team's own servers for an app without a worker, cron
                            jobs, a volume or a template.
-      --sleep on|off       CloudPloy Cloud: stop the app when idle, start it on the next request.
+      --sleep on|off       Stop the app when idle, start it on the next request: on CloudPloy Cloud,
+                           and on the team's own servers for an app without a worker, cron jobs, a
+                           volume or a template.
   env list                 Variable names (values are never shown).
   env set [KEY=VALUE...]   Add or change variables (--secret stores them encrypted). Values may
                            reference a variable of another app or database in the same
@@ -151,7 +153,8 @@ Commands:
                            mysqldump SQL file for MySQL, as it is or gzipped, at most 5 GB.
                            Uploads it and shows the progress, then starts the import and
                            waits for it. Exits 1 if it fails. The data as it is now is backed
-                           up first and put back if the import fails.
+                           up first and put back if the import fails. One of the team's own servers
+                           needs twice the file's size free on its disk, plus up to 2 GB.
       --confirm <name>     The database's exact name. Needed; there is no prompt.
       -d, --detach         Return once the import is started; do not wait for it.
       --timeout <seconds>  Stop waiting after this long and exit 1. The import keeps running.

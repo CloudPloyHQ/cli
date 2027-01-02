@@ -211,7 +211,10 @@ test('scale: usage errors send nothing; help and README', async () => {
   assert.ok(readme.includes('| `cloudploy scale [copies] [--size s] [--autoscale min-max] [--sleep on\\|off]` |'));
   assert.match(help, /--autoscale <min>-<max>  Run between min and max copies \(1 to 3\), by CPU use: on CloudPloy\n +Cloud, and on the team's own servers for an app without a worker, cron\n +jobs, a volume or a template\.\n/);
   assert.ok(!help.includes('--autoscale <min>-<max>  CloudPloy Cloud:'));
+  assert.match(help, /--sleep on\|off       Stop the app when idle, start it on the next request: on CloudPloy Cloud,\n +and on the team's own servers for an app without a worker, cron jobs, a\n +volume or a template\.\n/);
   const row = readme.split('\n').find((l) => l.startsWith('| `cloudploy scale '));
   assert.match(row, /`--autoscale 1-3` runs between two counts by CPU use, on CloudPloy Cloud and on the team's own servers/);
   assert.match(row, /An app on a server with a worker, cron jobs, a volume or a template cannot autoscale \(`autoscale_unavailable`\)/);
+  assert.match(row, /`--sleep on` stops an idle app until its next request, on CloudPloy Cloud and on the team's own servers/);
+  assert.match(row, /with a worker, cron jobs, a volume or a template cannot sleep \(`sleep_unavailable`\)/);
 });

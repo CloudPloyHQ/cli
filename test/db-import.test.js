@@ -201,8 +201,8 @@ test('db import: usage errors send nothing; help and README', async () => {
   await main(['--help'], { env: {}, stdout: out, stderr: sink(true) });
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
   assert.match(out.text, /\n  db import <database> <file>\n +Replace the database's data with a dump file/);
-  for (const words of ['pg_dump', 'mysqldump', 'gzipped', 'at most 5 GB', 'Return once the import is started', 'The import keeps running']) assert.ok(out.text.includes(words), words);
+  for (const words of ['pg_dump', 'mysqldump', 'gzipped', 'at most 5 GB', 'Return once the import is started', 'The import keeps running', "twice the file's size free on its disk"]) assert.ok(out.text.includes(words), words);
   const row = readme.split('\n').find((l) => l.startsWith('| `cloudploy db import <database> <file> --confirm <name> [-d, --detach] [--timeout s]` |'));
-  for (const words of ['pg_dump', 'mysqldump', '5 GB', '50 GB', '`import_failed`', '`import_timeout`', '10 imports an hour']) assert.ok(row.includes(words), words);
+  for (const words of ['pg_dump', 'mysqldump', '5 GB', '50 GB', '`import_failed`', '`import_timeout`', '10 imports an hour', "twice the file's size free on its disk, plus up to 2 GB"]) assert.ok(row.includes(words), words);
   assert.match(readme.split('## Exit codes')[1], /`import_failed`, `import_timeout`/);
 });
